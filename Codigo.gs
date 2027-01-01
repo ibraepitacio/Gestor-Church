@@ -342,6 +342,14 @@ function historicoDizimo_(u, d) {
 }
 
 // ---------- carteirinha ----------
+
+// Data da planilha -> "yyyy-MM-dd" sempre, mesmo se a celula virou Date.
+function dataISO_(v) {
+  if (!v) return '';
+  if (Object.prototype.toString.call(v) === '[object Date]')
+    return Utilities.formatDate(v, Session.getScriptTimeZone(), 'yyyy-MM-dd');
+  return String(v).slice(0, 10);
+}
 function segredo_() {
   var props = PropertiesService.getScriptProperties();
   var s = props.getProperty('SEGREDO_CARTEIRINHA');
@@ -366,8 +374,8 @@ function emitirCarteirinha_(u, d) {
 function montarCarteirinha_(c) {
   var membro = achar_('Usuarios', 'id', c.usuario_id);
   var ig = achar_('Igrejas', 'id', c.igreja_id);
-  return { codigo: c.id + '.' + c.assinatura, validade: String(c.validade).slice(0, 10),
-    emitida_em: String(c.emitida_em).slice(0, 10), pastor_presidente: c.pastor_presidente,
+  return { codigo: c.id + '.' + c.assinatura, validade: dataISO_(c.validade),
+    emitida_em: dataISO_(c.emitida_em), pastor_presidente: c.pastor_presidente,
     membro: publicoUsuario_(membro), igreja: ig ? { nome: ig.nome, cnpj: ig.cnpj, endereco: ig.endereco } : null,
     frase: 'Valida em todo o territorio brasileiro',
     valida: new Date(c.validade).getTime() >= Date.now() };
@@ -381,14 +389,63 @@ function conferirCarteirinha_(d) {
   var partes = String(d.codigo || '').trim().split('.');
   if (partes.length !== 2) return erro_('Codigo da carteirinha nao confere.');
   var c = achar_('Carteirinhas', 'id', partes[0]);
-  if (!c || assinar_(c.id, String(c.validade).slice(0, 10)) !== partes[1])
+  if (!c || assinar_(c.id, dataISO_(c.validade)) !== partes[1])
     return erro_('Carteirinha nao encontrada ou codigo adulterado.');
   return { ok: true, carteirinha: montarCarteirinha_(c) };
+}
+
+// ---------- pagina de convite (link para adicionar membros) ----------
+var URL_APK_GESTOR = 'https://github.com/ibraepitacio/Gestor-Church/releases/latest/download/GestorChurch.apk';
+function escaparHtml_(t) {
+  return String(t || '').replace(/&/g, '&amp;').replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+function paginaConvite_(codigo) {
+  var ig = achar_('Igrejas', 'codigo_convite', String(codigo || '').trim());
+  var estilo = 'font-family:Arial,sans-serif;background:#F4F7FB;color:#1B2A3A;'
+    + 'margin:0;padding:24px;text-align:center';
+  var cartao = 'background:#fff;border-radius:16px;padding:28px 22px;max-width:480px;'
+    + 'margin:24px auto;box-shadow:0 2px 10px rgba(0,0,0,.08)';
+  var botao = 'display:block;text-decoration:none;font-size:18px;font-weight:bold;'
+    + 'padding:16px;border-radius:12px;margin:14px 0;color:#fff';
+  var html;
+  if (!ig) {
+    html = '<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8">'
+      + '<meta name="viewport" content="width=device-width, initial-scale=1">'
+      + '<title>Convite - Gestor Church</title></head><body style="' + estilo + '">'
+      + '<div style="' + cartao + '"><h1 style="color:#215F9A">Gestor Church</h1>'
+      + '<p style="font-size:17px">Este link de convite n\u00e3o confere.</p>'
+      + '<p>Pe\u00e7a um novo convite para a sua igreja e tente de novo.</p>'
+      + '</div></body></html>';
+  } else {
+    var linkApp = 'gestorchurch://convite?codigo=' + encodeURIComponent(ig.codigo_convite);
+    html = '<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8">'
+      + '<meta name="viewport" content="width=device-width, initial-scale=1">'
+      + '<title>Convite - ' + escaparHtml_(ig.nome) + '</title></head>'
+      + '<body style="' + estilo + '"><div style="' + cartao + '">'
+      + '<p style="color:#5B6B7B;margin:0">Voc\u00ea foi convidado para o aplicativo</p>'
+      + '<h1 style="color:#215F9A;margin:8px 0">Gestor Church</h1>'
+      + '<h2 style="margin:18px 0 4px">' + escaparHtml_(ig.nome) + '</h2>'
+      + '<p style="color:#5B6B7B;margin:0 0 18px">' + escaparHtml_(ig.endereco) + '</p>'
+      + '<p style="font-size:16px">Ao se cadastrar pelo aplicativo, voc\u00ea entra '
+      + 'automaticamente no rol de membros desta igreja.</p>'
+      + '<a href="' + URL_APK_GESTOR + '" style="' + botao + ';background:#1E8E4F">'
+      + 'Baixar o aplicativo Gestor Church</a>'
+      + '<a href="' + linkApp + '" style="' + botao + ';background:#215F9A">'
+      + 'J\u00e1 tenho o aplicativo: fazer meu cadastro</a>'
+      + '<p style="color:#5B6B7B;font-size:14px">Depois de instalar, volte neste link '
+      + 'e toque no bot\u00e3o azul. N\u00e3o precisa digitar c\u00f3digo nenhum.</p>'
+      + '</div></body></html>';
+  }
+  return HtmlService.createHtmlOutput(html)
+    .setTitle('Convite - Gestor Church')
+    .addMetaTag('viewport', 'width=device-width, initial-scale=1');
 }
 
 // ---------- rotas ----------
 function doGet(e) {
   var p = (e && e.parameter) || {};
+  if (p.convite) return paginaConvite_(p.convite);
   if (p.acao === 'ping') return json_({ ok: true, servico: 'Gestor Church', hora: agoraISO_() });
   if (p.acao === 'conferir_carteirinha') return json_(conferirCarteirinha_(p));
   return json_({ ok: true, servico: 'Gestor Church',
