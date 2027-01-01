@@ -795,6 +795,8 @@ function paginaConvite_(codigo) {
       + '</div></body></html>';
   } else {
     var linkApp = 'gestorchurch://convite?codigo=' + encodeURIComponent(ig.codigo_convite);
+    var linkIphone = 'https://ibraepitacio.github.io/Gestor-Church/?convite='
+      + encodeURIComponent(ig.codigo_convite);
     html = '<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8">'
       + '<meta name="viewport" content="width=device-width, initial-scale=1">'
       + '<title>Convite - ' + escaparHtml_(ig.nome) + '</title></head>'
@@ -806,9 +808,11 @@ function paginaConvite_(codigo) {
       + '<p style="font-size:16px">Ao se cadastrar pelo aplicativo, voc\u00ea entra '
       + 'automaticamente no rol de membros desta igreja.</p>'
       + '<a href="' + URL_APK_GESTOR + '" style="' + botao + ';background:#1E8E4F">'
-      + 'Baixar o aplicativo Gestor Church</a>'
+      + 'Android: baixar o aplicativo Gestor Church</a>'
+      + '<a href="' + linkIphone + '" style="' + botao + ';background:#111111">'
+      + 'iPhone: abrir o Gestor Church</a>'
       + '<a href="' + linkApp + '" style="' + botao + ';background:#215F9A">'
-      + 'J\u00e1 tenho o aplicativo: fazer meu cadastro</a>'
+      + 'J\u00e1 tenho o aplicativo no Android: fazer meu cadastro</a>'
       + '<p style="color:#5B6B7B;font-size:14px">Depois de instalar, volte neste link '
       + 'e toque no bot\u00e3o azul. N\u00e3o precisa digitar c\u00f3digo nenhum.</p>'
       + '</div></body></html>';
@@ -1198,7 +1202,8 @@ function editarMensagemCelula_(u, d) {
   var m = achada.mensagem;
   var texto = String(d.texto || '').trim();
   if (texto.length > 20000) return erro_('Mensagem muito longa.');
-  if (!texto && !m.pdf_url)
+  // PDF sozinho continua valendo ao editar: texto vazio com PDF salva.
+  if (!texto && !m.pdf_url && !m.pdf_id)
     return erro_('Escreva a mensagem ou apague a mensagem.');
   atualizar_('MensagensCelula', m._linha, { texto: texto });
   return { ok: true, mensagens: mensagensDaCelula_(m.celula_id) };
@@ -1214,7 +1219,7 @@ function apagarMensagemCelula_(u, d) {
   aba_('MensagensCelula').deleteRow(m._linha);
   delete CACHE_LINHAS_['MensagensCelula'];
   invalidarCache_();
-  return { ok: true, mensagens: mensagensDaCelula_(m.celula_id) };
+  return { ok: true, apagadas: 1, mensagens: mensagensDaCelula_(m.celula_id) };
 }
 // Apagar varias mensagens de uma vez (caixas de selecao + "Selecionar
 // todas"): so o administrador. Apaga as linhas e manda os PDFs para a
@@ -1315,7 +1320,8 @@ function avisos_(u, ids) {
     .map(function (a) {
       return { id: a.id, igreja_id: a.igreja_id, titulo: a.titulo || '',
                texto: a.texto || '', imagem: a.imagem || '',
-               autor: a.autor, criado_em: a.criado_em,
+               autor: a.autor, autor_id: a.autor_id || '',
+               criado_em: a.criado_em,
                destino: a.destino || '',
                link_whatsapp: a.link_whatsapp || '' };
     });
