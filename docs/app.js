@@ -1904,36 +1904,69 @@ function telaFluxoCaixa() {
 }
 
 /* ---------- abertura ---------- */
-/* Atualizacao sozinha no iPhone: confere ao abrir e ao voltar para o
-   aplicativo; versao nova assume (skipWaiting/clients.claim no sw.js)
-   e a pagina recarrega uma vez, sem perder a sessao (localStorage). */
+/* Atualizacao sozinha no iPhone: confere ao abrir, ao voltar para o
+   aplicativo e de tempos em tempos com ele aberto; versao nova assume
+   (skipWaiting/clients.claim no sw.js) e a pagina recarrega uma vez, sem
+   perder a sessao (localStorage) e sem cair no meio de uma digitacao:
+   se a pessoa ja esta usando, recarrega so na proxima volta ao app. */
 if ('serviceWorker' in navigator) {
   var tinhaControlador = !!navigator.serviceWorker.controller;
   var recarregando = false;
-  navigator.serviceWorker.addEventListener('controllerchange', function () {
-    if (!tinhaControlador || recarregando) return;
-    if (sessionStorage.getItem('gc_atualizou')) return;
-    sessionStorage.setItem('gc_atualizou', '1');
+  var atualizacaoPendente = false;
+  var digitando = false;
+  var abriuEm = Date.now();
+  document.addEventListener('input', function () { digitando = true; }, true);
+  document.addEventListener('click', function (e) {
+    // Tocou num botao (salvar, entrar...): a digitacao ja foi usada.
+    if (e.target && e.target.closest && e.target.closest('button'))
+      setTimeout(function () { digitando = false; }, 1000);
+  }, true);
+  function recarregarParaAtualizar() {
+    if (recarregando) return;
     recarregando = true;
     location.reload();
+  }
+  navigator.serviceWorker.addEventListener('controllerchange', function () {
+    if (!tinhaControlador || recarregando) return;
+    // Acabou de abrir e ainda nao digitou nada: atualiza na hora.
+    // Ja esta usando: nao interrompe; recarrega ao voltar ao app.
+    if (!digitando && Date.now() - abriuEm < 20000)
+      recarregarParaAtualizar();
+    else atualizacaoPendente = true;
   });
-  navigator.serviceWorker.register('sw.js').then(function (registro) {
-    function conferir() { registro.update().catch(function () {}); }
-    conferir();
-    document.addEventListener('visibilitychange', function () {
-      if (!document.hidden) conferir();
-    });
-    window.addEventListener('focus', conferir);
-    window.addEventListener('pageshow', conferir);
-    registro.addEventListener('updatefound', function () {
-      var novo = registro.installing;
-      if (!novo) return;
-      novo.addEventListener('statechange', function () {
-        if (novo.state === 'installed' && navigator.serviceWorker.controller)
-          novo.postMessage({ tipo: 'pular-espera' });
+  document.addEventListener('visibilitychange', function () {
+    if (!document.hidden && atualizacaoPendente && !digitando)
+      recarregarParaAtualizar();
+  });
+  /* updateViaCache 'none': o sw.js nunca vem do cache HTTP, senao o
+     Safari podia segurar a versao velha por horas mesmo conferindo. */
+  navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' })
+    .then(function (registro) {
+      var ultimaConferencia = 0;
+      function conferir() {
+        var agora = Date.now();
+        if (agora - ultimaConferencia < 60000) return;
+        ultimaConferencia = agora;
+        registro.update().catch(function () { /* sem rede: tenta ao voltar */ });
+      }
+      conferir();
+      if (registro.waiting && navigator.serviceWorker.controller)
+        registro.waiting.postMessage({ tipo: 'pular-espera' });
+      document.addEventListener('visibilitychange', function () {
+        if (!document.hidden) conferir();
       });
-    });
-  }).catch(function () {});
+      window.addEventListener('focus', conferir);
+      window.addEventListener('pageshow', conferir);
+      setInterval(conferir, 30 * 60 * 1000);
+      registro.addEventListener('updatefound', function () {
+        var novo = registro.installing;
+        if (!novo) return;
+        novo.addEventListener('statechange', function () {
+          if (novo.state === 'installed' && navigator.serviceWorker.controller)
+            novo.postMessage({ tipo: 'pular-espera' });
+        });
+      });
+    }).catch(function () {});
 }
 if (estado.token && estado.usuario) telaPainel();
 else telaInicial();

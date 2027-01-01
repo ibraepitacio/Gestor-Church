@@ -70,3 +70,8 @@ No repositório `ibraepitacio/Gestor-Church`:
   botão vermelho virou **Excluir**, abaixo de "Editar mensagem" da
   mensagem atual, excluindo as selecionadas (atual + histórico) com
   confirmação da quantidade.
+- v1.6.6 (igual ao Android): atualização interna reforçada — `sw.js`
+  nunca vem do cache HTTP (`updateViaCache: 'none'`), casca rede-primeiro
+  revalidando, conferência ao abrir/voltar e a cada 30 min com o app
+  aberto, e o recarregamento da versão nova não cai no meio de uma
+  digitação (espera a próxima volta ao aplicativo).
