@@ -197,7 +197,7 @@ function criarUsuario_(igrejaId, d, papel) {
     email: String(d.email || '').trim().toLowerCase(), nascimento: d.nascimento || '',
     endereco: montarEndereco_(d), funcao: d.funcao || 'membro', atividade: d.atividade || '',
     papel: papel, sal: sal, senha_hash: hash_(sal, String(d.senha || '')),
-    foto_url: d.foto_url || '', criado_em: agoraISO_(),
+    foto_url: '', // foto entra depois, pela acao salvar_foto criado_em: agoraISO_(),
     cpf: String(d.cpf || '').replace(/[^0-9]/g, ''), rg: String(d.rg || ''),
     endereco_rua: String(d.endereco_rua || ''), endereco_numero: String(d.endereco_numero || ''),
     endereco_complemento: String(d.endereco_complemento || '') };
@@ -339,6 +339,27 @@ function historicoDizimo_(u, d) {
   return { ok: true, historico: ls.map(function (l) {
     return { data: String(l.data).slice(0, 10), valor: Number(l.valor), forma: l.forma };
   }) };
+}
+
+
+// ---------- foto do membro ----------
+// A foto vem pequena do aplicativo (JPEG quadrado, no maximo 384px) em
+// base64 e fica guardada na propria planilha, em foto_url como
+// "data:image/jpeg;base64,...". Assim aparece em qualquer celular e na
+// carteirinha, sem arquivo publico no Drive e sem nova permissao do Google.
+// Limite: celula da planilha aceita 50 mil caracteres; exigimos folga.
+function salvarFoto_(u, d) {
+  var base64 = String(d.foto_base64 || '').replace(/\s/g, '');
+  if (!base64) return erro_('Nenhuma foto foi enviada.');
+  if (base64.length > 45000)
+    return erro_('Foto muito grande. Tente uma foto menor.');
+  if (!/^[A-Za-z0-9+\/=]+$/.test(base64))
+    return erro_('Foto nao confere. Tente de novo.');
+  atualizar_('Usuarios', u._linha,
+    { foto_url: 'data:image/jpeg;base64,' + base64 });
+  var atualizado = achar_('Usuarios', 'id', u.id);
+  return { ok: true, mensagem: 'Foto salva.',
+           usuario: publicoUsuario_(atualizado, true) };
 }
 
 // ---------- carteirinha ----------
@@ -573,6 +594,7 @@ function doPost(e) {
       return json_({ ok: true, solicitacoes: linhas_('Solicitacoes').filter(function (s) {
         return ids.indexOf(s.igreja_id) >= 0; }) });
     }
+    if (acao === 'salvar_foto') return json_(salvarFoto_(u, d));
     if (acao === 'emitir_carteirinha') return json_(emitirCarteirinha_(u, d));
     if (acao === 'minha_carteirinha') return json_(minhaCarteirinha_(u));
     return json_(erro_('Acao desconhecida: ' + acao));
