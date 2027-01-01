@@ -1,6 +1,6 @@
 /* Gestor Church iOS (PWA) — guarda a casca do aplicativo no aparelho.
    Os dados continuam vindo do mesmo servidor do Android. */
-var CACHE = 'gestor-church-ios-v1.5.0';
+var CACHE = 'gestor-church-ios-v1.6.0';
 var ARQUIVOS = [
   './',
   './index.html',
@@ -10,7 +10,8 @@ var ARQUIVOS = [
   './manifest.webmanifest',
   './icons/icon-192.png',
   './icons/icon-512.png',
-  './icons/apple-touch-icon.png'
+  './icons/apple-touch-icon.png',
+  './icons/logo-gestor-church.png'
 ];
 
 self.addEventListener('install', function (e) {

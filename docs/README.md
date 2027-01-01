@@ -54,3 +54,9 @@ No repositório `ibraepitacio/Gestor-Church`:
   pré-carregamento de todas as abas numa chamada só (`painel_completo`)
   ao abrir o painel; botões "Apagar selecionadas" retirados (caixas de
   seleção ficam); sem o aviso "Informe a mensagem.".
+- v1.6.0 (igual ao Android): número colado no sininho; batizado na igreja
+  local + data de batismo nos cadastros e em Meus dados, com **Imprimir
+  certificado** (página do certificado para imprimir/salvar em PDF) só
+  para batizado na igreja local com data; cadastro novo no sininho do
+  gestor e opção de avisar o gestor no WhatsApp com mensagem pronta (sem
+  envio automático); logo aprovada como ícone e na tela inicial.

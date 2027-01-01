@@ -22,6 +22,7 @@ var PAPEIS = [
   ['membro', 'Membro']
 ];
 var FORMAS = [['pix', 'Pix'], ['dinheiro', 'Dinheiro'], ['cartao', 'Cartão']];
+var BATISMO = [['nao', 'Não'], ['sim', 'Sim']];
 
 var estado = {
   token: localStorage.getItem('gc_token') || '',
@@ -392,6 +393,97 @@ function pararOuvir() {
   if ('speechSynthesis' in window) speechSynthesis.cancel();
 }
 
+
+/* ---------- batismo e certificado (v1.6.0) ---------- */
+function camposBatismo(prefixo, quem) {
+  quem = quem || {};
+  return escolha(prefixo + '-batizado', 'Batizado na igreja local?',
+      BATISMO, quem.batizado_na_igreja === 'sim' ? 'sim' : 'nao') +
+    campo(prefixo + '-data-batismo', 'Data de batismo', 'date',
+      String(quem.data_batismo || '').slice(0, 10));
+}
+function lerBatismo(prefixo) {
+  return {
+    batizado_na_igreja: valor(prefixo + '-batizado'),
+    data_batismo: valor(prefixo + '-data-batismo')
+  };
+}
+function podeCertificado() {
+  var u = estado.usuario || {};
+  return u.batizado_na_igreja === 'sim' &&
+    !!String(u.data_batismo || '').trim();
+}
+/* Certificado imprimível: abre a página do certificado e chama a
+   impressão do iPhone (imprimir ou salvar em PDF). */
+function imprimirCertificado() {
+  var janela = window.open('', '_blank');
+  api('certificado_batismo', {}).then(function (j) {
+    var c = j.certificado || {};
+    var ig = c.igreja || {};
+    var html = '<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8">' +
+      '<title>Certificado de Batismo</title><style>' +
+      '@page{size:A4 landscape;margin:18mm}' +
+      'body{font-family:Georgia,serif;color:#1B2A3A;text-align:center;' +
+      'border:4px double #215F9A;padding:36px 48px;margin:12px}' +
+      'h1{color:#215F9A;font-size:34px;margin:8px 0}' +
+      '.nome{font-size:30px;font-weight:bold;margin:18px 0}' +
+      'p{font-size:18px;line-height:1.5}' +
+      '.assinatura{margin-top:56px;font-size:17px}img{max-height:110px}' +
+      '@media print{button{display:none}}</style></head><body>' +
+      (ig.logo_url ? '<img src="' + esc(ig.logo_url) + '" alt="">' : '') +
+      '<h1>Certificado de Batismo</h1><p>Certificamos que</p>' +
+      '<div class="nome">' + esc(c.nome || '') + '</div>' +
+      '<p>foi batizado(a) nas águas em <b>' + esc(dataBR(c.data_batismo)) +
+      '</b>, na <b>' + esc(ig.nome || '') + '</b>.</p>' +
+      (ig.endereco ? '<p>' + esc(ig.endereco) + '</p>' : '') +
+      '<div class="assinatura">___________________________<br>' +
+      esc(c.pastor_presidente || '') + '<br>Pastor presidente</div>' +
+      '<p><button onclick="window.print()">Imprimir certificado</button></p>' +
+      '</body></html>';
+    if (janela) {
+      janela.document.open();
+      janela.document.write(html);
+      janela.document.close();
+      janela.focus();
+      setTimeout(function () { try { janela.print(); } catch (e) {} }, 400);
+    } else {
+      /* Janela bloqueada: mostra o certificado na própria tela. */
+      tela(html + botaoVoltar());
+      ligarVoltar(telaMeusDados);
+    }
+  }).catch(function (e) {
+    if (janela) janela.close();
+    erro(e);
+  });
+}
+/* Cadastro novo: o servidor nao envia WhatsApp sozinho. Ele devolve o
+   link wa.me do gestor com a mensagem pronta; quem se cadastrou toca e
+   envia pelo proprio WhatsApp. O gestor tambem recebe o aviso no
+   sininho. */
+function oferecerAvisoWhatsApp(json) {
+  var avisoWhats = json && json.aviso_whatsapp;
+  if (!avisoWhats || !avisoWhats.link) return;
+  var fundo = document.createElement('div');
+  fundo.className = 'flutuante-fundo';
+  fundo.innerHTML =
+    '<div class="flutuante"><h2>Cadastro feito!</h2>' +
+    '<p>Quer avisar o gestor no WhatsApp? A mensagem já vai pronta, ' +
+    'é só enviar.</p>' +
+    '<a class="botao-link botao-verde" target="_blank" rel="noopener" ' +
+    'href="' + esc(avisoWhats.link) + '">Avisar no WhatsApp</a>' +
+    '<button type="button" class="botao-claro" id="btn-agora-nao">' +
+    'Agora não</button></div>';
+  document.body.appendChild(fundo);
+  fundo.querySelector('#btn-agora-nao').onclick = function () {
+    document.body.removeChild(fundo);
+  };
+  fundo.querySelector('a').onclick = function () {
+    setTimeout(function () {
+      if (fundo.parentNode) document.body.removeChild(fundo);
+    }, 300);
+  };
+}
+
 /* ---------- entrada ---------- */
 function instaladoNaTelaInicial() {
   return window.navigator.standalone === true ||
@@ -401,6 +493,8 @@ function telaInicial() {
   var convite = new URLSearchParams(location.search).get('convite');
   if (convite) { telaSouMembro(convite); return; }
   tela(
+    '<img class="logo-app" src="icons/logo-gestor-church.png" ' +
+    'alt="Gestor Church">' +
     '<h1 class="centro">Gestor Church</h1>' +
     '<button type="button" id="btn-igreja">Sou da igreja</button>' +
     '<button type="button" id="btn-membro">Sou membro</button>' +
@@ -421,6 +515,7 @@ function entrarComSessao(json) {
   estado.igreja = json.igreja;
   guardarSessao();
   telaPainel();
+  oferecerAvisoWhatsApp(json);
 }
 function telaEntrar() {
   tela(
@@ -517,6 +612,7 @@ function telaCadastrarMembro(codigoConvite) {
     escolha('atividade', 'Atividade', ATIVIDADES, 'louvor') +
     campo('cpf', 'CPF', 'tel', '', 'inputmode="numeric"') +
     campo('rg', 'RG') +
+    camposBatismo('mb', {}) +
     campoSenha('senha', 'Senha') +
     campoSenha('confirma-senha', 'Confirmar senha') +
     '<button type="button" class="botao-verde" id="btn-cadastrar">' +
@@ -536,6 +632,7 @@ function telaCadastrarMembro(codigoConvite) {
       cpf: valor('cpf'), rg: valor('rg'), senha: valor('senha')
     };
     Object.assign(dados, lerEndereco('end'));
+    Object.assign(dados, lerBatismo('mb'));
     ocupado(this, api('cadastrar_membro', dados))
       .then(entrarComSessao).catch(erro);
   };
@@ -564,6 +661,7 @@ function telaCadastrarIgreja() {
     escolha('pa-atividade', 'Atividade', ATIVIDADES, 'louvor') +
     campo('pa-cpf', 'CPF', 'tel', '', 'inputmode="numeric"') +
     campo('pa-rg', 'RG') +
+    camposBatismo('pa', {}) +
     campoSenha('pa-senha', 'Senha') +
     campoSenha('pa-confirma', 'Confirmar senha') +
     '<button type="button" id="btn-codigo">Receber código por e-mail</button>' +
@@ -597,6 +695,7 @@ function telaCadastrarIgreja() {
       cpf: valor('pa-cpf'), rg: valor('pa-rg'), senha: valor('pa-senha')
     };
     Object.assign(pastor, lerEndereco('pa'));
+    Object.assign(pastor, lerBatismo('pa'));
     ocupado(this, api('cadastrar_igreja', {
       igreja: igreja, pastor: pastor,
       codigo_matriz: valor('codigo-matriz'),
@@ -904,11 +1003,17 @@ function telaMeusDados() {
     escolha('atividade', 'Atividade', ATIVIDADES, u.atividade) +
     campo('cpf', 'CPF', 'tel', u.cpf, 'inputmode="numeric"') +
     campo('rg', 'RG', 'text', u.rg) +
+    camposBatismo('md', u) +
+    (podeCertificado() ?
+      '<button type="button" class="botao-claro" id="btn-certificado">' +
+      'Imprimir certificado</button>' : '') +
     '<button type="button" class="botao-verde" id="btn-salvar">' +
     'Salvar dados</button>' + botaoVoltar()
   );
   ligarVoltar(telaPainel);
   document.getElementById('btn-carteirinha').onclick = telaCarteirinha;
+  var btnCertificado = document.getElementById('btn-certificado');
+  if (btnCertificado) btnCertificado.onclick = imprimirCertificado;
   document.getElementById('foto').onchange = function () {
     var arquivo = this.files && this.files[0];
     if (!arquivo) return;
@@ -932,6 +1037,7 @@ function telaMeusDados() {
     };
     if (ehAdmin()) dados.funcao = valor('funcao');
     Object.assign(dados, lerEndereco('end'));
+    Object.assign(dados, lerBatismo('md'));
     ocupado(this, api('salvar_meus_dados', dados)).then(function (j) {
       estado.usuario = j.usuario;
       guardarSessao();
@@ -1034,7 +1140,12 @@ function telaAvisos() {
     }
     lista.innerHTML = avisos.map(function (a) {
       return '<div class="item-lista">' +
+        (a.titulo ? '<p><b>' + esc(a.titulo) + '</b></p>' : '') +
         (a.texto ? '<p>' + esc(a.texto) + '</p>' : '') +
+        (a.link_whatsapp && ehAdmin() ?
+          '<a class="botao-link botao-verde" target="_blank" ' +
+          'rel="noopener" href="' + esc(a.link_whatsapp) + '">' +
+          'Falar no WhatsApp</a>' : '') +
         (a.imagem ?
           '<img class="imagem-aviso" src="' + esc(a.imagem) + '" alt="">' :
           '') +
