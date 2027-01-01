@@ -505,7 +505,7 @@ function telaInicial() {
     '<img class="logo-app" src="icons/logo-gestor-church.png" ' +
     'alt="Gestor Church">' +
     '<h1 class="centro">Gestor Church</h1>' +
-    '<button type="button" id="btn-igreja">Sou da igreja</button>' +
+    '<button type="button" id="btn-igreja">Sou Igreja</button>' +
     '<button type="button" id="btn-membro">Sou membro</button>' +
     '<button type="button" class="botao-claro" id="btn-entrar">Entrar</button>' +
     (instaladoNaTelaInicial() ? '' :
@@ -582,15 +582,19 @@ function telaEsqueciSenha() {
 
 /* ---------- cadastro de membro (sem função) ---------- */
 function telaSouMembro(codigo) {
+  // Pelo link, a igreja ja vem puxada automaticamente: sem campo
+  // de codigo para digitar.
   tela(
     '<h1>Sou membro</h1>' +
-    campo('codigo-convite', 'Código de convite da igreja', 'text', codigo) +
-    '<button type="button" id="btn-conferir">Conferir igreja</button>' +
+    (codigo ? '<p class="cinza">Convite recebido! Confira a sua ' +
+      'igreja abaixo.</p>'
+      : campo('codigo-convite', 'Código de convite da igreja', 'text', '') +
+        '<button type="button" id="btn-conferir">Conferir igreja</button>') +
     '<div id="igreja-convite"></div>' + botaoVoltar()
   );
   ligarVoltar(telaInicial);
   function conferir() {
-    var cod = valor('codigo-convite');
+    var cod = codigo || valor('codigo-convite');
     if (!cod) { aviso('Digite o código de convite.'); return; }
     api('igreja_por_convite', { codigo_convite: cod })
       .then(function (j) {
@@ -607,7 +611,8 @@ function telaSouMembro(codigo) {
         };
       }).catch(erro);
   }
-  document.getElementById('btn-conferir').onclick = conferir;
+  var btnConferir = document.getElementById('btn-conferir');
+  if (btnConferir) btnConferir.onclick = conferir;
   if (codigo) conferir();
 }
 function telaCadastrarMembro(codigoConvite) {
@@ -1278,7 +1283,17 @@ function telaHistoria() {
 
 /* ---------- convidar membros ---------- */
 function telaConvidar() {
-  var codigo = (estado.igreja && estado.igreja.codigo_convite) || '';
+  if (!estado.igreja || !estado.igreja.codigo_convite || !estado.igreja.nome) {
+    tela('<h1>Convidar membros</h1><p class="cinza">' +
+      'Buscando o convite da sua igreja...</p>' + botaoVoltar());
+    ligarVoltar(telaPainel);
+    api('meu_perfil', {}).then(function (j) {
+      if (j.igreja) { estado.igreja = j.igreja; guardarSessao(); }
+      telaConvidar();
+    }).catch(erro);
+    return;
+  }
+  var codigo = estado.igreja.codigo_convite;
   // Os dois links ja levam o codigo da igreja: ninguem digita codigo.
   var linkAndroid = URL_SERVIDOR + '?convite=' + encodeURIComponent(codigo);
   var linkIphone = URL_IPHONE + '?convite=' + encodeURIComponent(codigo);
@@ -1286,7 +1301,8 @@ function telaConvidar() {
     ((estado.igreja && estado.igreja.nome) || 'nossa igreja') + '.' +
     '\nAndroid: ' + linkAndroid +
     '\niPhone: ' + linkIphone +
-    '\nAo se cadastrar, você entra automaticamente no rol de membros da igreja.' +
+    '\nAo se cadastrar, você entra automaticamente no rol de membros da ' +
+    ((estado.igreja && estado.igreja.nome) || 'igreja') + '.' +
     '\nSe precisar, o código de convite é: ' + codigo;
   tela(
     '<h1>Convidar membros</h1>' +
@@ -1438,24 +1454,88 @@ function telaFormularioCelula(c) {
   };
 }
 function telaEscolherCelulaMensagem() {
-  tela('<h1>Mensagem</h1><div id="lista"></div>' + botaoVoltar());
+  // Igual ao Android: uma tela so, com seletor da celula, campo da
+  // mensagem, Postar mensagem, Enviar PDF, atual e historico.
+  tela('<h1>Mensagem</h1><div id="area"></div>' + botaoVoltar());
   ligarVoltar(telaCelulas);
   buscarCelulas(function (celulas) {
-    var lista = document.getElementById('lista');
-    if (!lista) return;
+    var area = document.getElementById('area');
+    if (!area) return;
     if (!celulas.length) {
-      lista.innerHTML = '<p class="cinza">Nenhuma célula cadastrada.</p>';
+      area.innerHTML = '<p class="cinza">Nenhuma célula cadastrada ainda. ' +
+        'Cadastre uma célula primeiro.</p>';
       return;
     }
-    lista.innerHTML = '';
-    celulas.forEach(function (c) {
-      var btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'botao-claro';
-      btn.textContent = c.nome;
-      btn.onclick = function () { telaPostarPalavra(c); };
-      lista.appendChild(btn);
-    });
+    area.innerHTML =
+      escolha('celula-mensagem', 'Célula',
+        celulas.map(function (c) { return [c.id, c.nome]; }),
+        celulas[0].id) +
+      '<label for="texto-palavra">Mensagem da célula</label>' +
+      '<textarea id="texto-palavra"></textarea>' +
+      '<button type="button" class="botao-verde" id="btn-postar">' +
+      'Postar mensagem</button>' +
+      '<button type="button" id="btn-pdf">Enviar PDF</button>' +
+      '<input id="pdf-palavra" type="file" accept="application/pdf" hidden>' +
+      '<div id="postadas"></div>';
+    function celulaAtual() {
+      var id = valor('celula-mensagem');
+      return celulas.filter(function (c) {
+        return String(c.id) === String(id);
+      })[0] || celulas[0];
+    }
+    function carregar() {
+      var c = celulaAtual();
+      buscarComCache('ler_mensagem_celula', { celula_id: c.id },
+        function (j) {
+          var postadas = document.getElementById('postadas');
+          if (!postadas) return;
+          postadas.innerHTML = mensagensHtml(j.mensagens);
+          ligarBotoesMensagem(postadas, j.mensagens, carregar);
+          var campoTexto = document.getElementById('texto-palavra');
+          if (campoTexto)
+            campoTexto.value = (j.mensagens && j.mensagens[0] &&
+              j.mensagens[0].texto) || '';
+        }, function () {});
+    }
+    document.getElementById('celula-mensagem').onchange = carregar;
+    function enviar(botao, pdfBase64, pdfNome) {
+      var c = celulaAtual();
+      ocupado(botao, api('postar_mensagem_celula', {
+        celula_id: c.id, texto: valor('texto-palavra'),
+        pdf_base64: pdfBase64 || '', pdf_nome: pdfNome || ''
+      })).then(function () {
+        invalidarCache('ler_mensagem_celula');
+        aviso('Mensagem postada.');
+        carregar();
+      }).catch(erro);
+    }
+    document.getElementById('btn-postar').onclick = function () {
+      if (!valor('texto-palavra')) {
+        aviso('Escreva a mensagem ou envie o PDF.');
+        return;
+      }
+      enviar(this, '', '');
+    };
+    var entradaPdf = document.getElementById('pdf-palavra');
+    document.getElementById('btn-pdf').onclick = function () {
+      entradaPdf.click();
+    };
+    entradaPdf.onchange = function () {
+      var arquivo = entradaPdf.files[0];
+      if (!arquivo) return;
+      if (arquivo.size > 10 * 1024 * 1024) {
+        aviso('O PDF passa de 10 MB. Envie um PDF menor.');
+        return;
+      }
+      var botao = document.getElementById('btn-pdf');
+      var leitor = new FileReader();
+      leitor.onload = function () {
+        enviar(botao, String(leitor.result).split(',')[1], arquivo.name);
+      };
+      leitor.onerror = function () { aviso('Não consegui ler o PDF.'); };
+      leitor.readAsDataURL(arquivo);
+    };
+    carregar();
   });
 }
 function caixaMensagemHtml(m) {
@@ -1515,7 +1595,7 @@ function mensagensHtml(mensagens) {
     html += '<label class="selecionar-mensagem">' +
       '<input type="checkbox" data-selecionar-todas> Selecionar todas</label>';
   }
-  html += '<div class="cartao">' + caixaMensagemHtml(atual) +
+  html += '<h2>Mensagem atual</h2><div class="cartao">' + caixaMensagemHtml(atual) +
     (textoMensagem(atual, 'texto') ? '<p>' + esc(textoMensagem(atual, 'texto')) + '</p>' : '') +
     (atual.pdf_url ?
       '<p><a href="' + esc(linkPdfDireto(atual.pdf_url)) +
@@ -1623,66 +1703,6 @@ function telaPalavraCelula(c) {
     }
   });
 }
-function telaPostarPalavra(c) {
-  tela(
-    '<h1>Mensagem</h1><p><b>' + esc(c.nome) + '</b></p>' +
-    '<div id="atual"></div>' +
-    '<label for="texto-palavra">Palavra de ministração</label>' +
-    '<textarea id="texto-palavra"></textarea>' +
-    '<label for="pdf-palavra">PDF</label>' +
-    '<input id="pdf-palavra" type="file" accept="application/pdf">' +
-    '<button type="button" class="botao-verde" id="btn-postar">Postar</button>' +
-    botaoVoltar()
-  );
-  ligarVoltar(telaEscolherCelulaMensagem);
-  function carregarAtual() {
-    buscarComCache('ler_mensagem_celula', { celula_id: c.id }, function (j) {
-      var area = document.getElementById('atual');
-      if (area) {
-        area.innerHTML = mensagensHtml(j.mensagens);
-        ligarBotoesMensagem(area, j.mensagens, function () {
-          telaPostarPalavra(c);
-        });
-      }
-      var campoTexto = document.getElementById('texto-palavra');
-      if (campoTexto)
-        campoTexto.value = (j.mensagens && j.mensagens[0] &&
-          j.mensagens[0].texto) || '';
-    }, function () {});
-  }
-  carregarAtual();
-  document.getElementById('btn-postar').onclick = function () {
-    var botao = this;
-    var arquivo = document.getElementById('pdf-palavra').files[0];
-    var texto = valor('texto-palavra');
-    if (!texto && !arquivo) {
-      aviso('Escreva a palavra ou envie o PDF.');
-      return;
-    }
-    function enviar(pdfBase64, pdfNome) {
-      ocupado(botao, api('postar_mensagem_celula', {
-        celula_id: c.id, texto: texto,
-        pdf_base64: pdfBase64 || '', pdf_nome: pdfNome || ''
-      })).then(function () {
-        invalidarCache('ler_mensagem_celula');
-        aviso('Palavra postada.');
-        telaCelulas();
-      }).catch(erro);
-    }
-    if (!arquivo) { enviar('', ''); return; }
-    if (arquivo.size > 10 * 1024 * 1024) {
-      aviso('O PDF passa de 10 MB. Envie um PDF menor.');
-      return;
-    }
-    var leitor = new FileReader();
-    leitor.onload = function () {
-      enviar(String(leitor.result).split(',')[1], arquivo.name);
-    };
-    leitor.onerror = function () { aviso('Não consegui ler o PDF.'); };
-    leitor.readAsDataURL(arquivo);
-  };
-}
-
 /* ---------- dados da igreja (só administrador) ---------- */
 function telaDadosIgreja() {
   var ig = estado.igreja || {};
