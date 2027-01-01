@@ -20,7 +20,8 @@ var ABAS = {
   Igrejas: ['id','nome','telefone','email','endereco','cnpj','chave_pix','logo_url',
             'tipo','matriz_id','codigo_matriz','codigo_convite','numero_aviso_pix','criado_em',
             'endereco_rua','endereco_numero','endereco_complemento',
-            'endereco_cep','endereco_bairro','endereco_cidade','endereco_estado'],
+            'endereco_cep','endereco_bairro','endereco_cidade','endereco_estado',
+            'rede_facebook','rede_instagram','rede_youtube','rede_tiktok','rede_whatsapp'],
   Usuarios: ['id','igreja_id','nome','telefone','email','nascimento','endereco',
              'funcao','atividade','papel','sal','senha_hash','foto_url','criado_em',
              'cpf','rg','endereco_rua','endereco_numero','endereco_complemento',
@@ -189,7 +190,10 @@ function publicoIgreja_(ig, comCodigos) {
     endereco_rua: ig.endereco_rua || '', endereco_numero: ig.endereco_numero || '',
     endereco_complemento: ig.endereco_complemento || '',
     endereco_cep: ig.endereco_cep || '', endereco_bairro: ig.endereco_bairro || '',
-    endereco_cidade: ig.endereco_cidade || '', endereco_estado: ig.endereco_estado || '' };
+    endereco_cidade: ig.endereco_cidade || '', endereco_estado: ig.endereco_estado || '',
+    rede_facebook: ig.rede_facebook || '', rede_instagram: ig.rede_instagram || '',
+    rede_youtube: ig.rede_youtube || '', rede_tiktok: ig.rede_tiktok || '',
+    rede_whatsapp: ig.rede_whatsapp || '' };
   if (comCodigos) { o.codigo_matriz = ig.codigo_matriz; o.codigo_convite = ig.codigo_convite; }
   return o;
 }
@@ -201,6 +205,64 @@ function ehPastor_(u) { return u && (u.funcao === 'pastor' || u.funcao === 'past
 function ehFinanceiro_(u) { return ehGestor_(u); } // administrador e auxiliar (tesoureiro/gestor financeiro)
 // Pastor sem acesso administrativo (2o pastor, pastor de celula) tem papel
 // 'membro' com funcao 'pastor': nao ve financas, como ditado.
+
+// ---------- redes sociais e logo da igreja ----------
+// Link de rede: aceita com ou sem https:// e devolve o link completo;
+// vazio devolve ''; invalido devolve null (so http/https).
+function normalizarLinkRede_(v) {
+  var s = String(v || '').trim();
+  if (!s) return '';
+  if (/\s/.test(s)) return null;
+  if (!/^https?:\/\//i.test(s)) {
+    if (s.indexOf('://') >= 0 || s.indexOf('.') < 0) return null;
+    s = 'https://' + s;
+  }
+  var resto = s.replace(/^https?:\/\//i, '');
+  var dominio = resto.split('/')[0];
+  if (dominio.indexOf('.') < 0 || dominio.charAt(0) === '.' ||
+      dominio.charAt(dominio.length - 1) === '.') return null;
+  return s;
+}
+// WhatsApp da igreja: numero com DDD ou link wa.me vira so numeros com
+// codigo do pais (10/11 numeros ganham 55); vazio ''; invalido null.
+function normalizarWhatsAppIgreja_(v) {
+  var s = String(v || '').trim();
+  if (!s) return '';
+  var numeros = s.replace(/[^0-9]/g, '');
+  if (numeros.length === 10 || numeros.length === 11) numeros = '55' + numeros;
+  if (numeros.length < 12 || numeros.length > 15) return null;
+  return numeros;
+}
+// Logo: JPEG pequeno em base64 (data URI, como a foto) ou link http/https.
+function logoValida_(v) {
+  var s = String(v || '').trim();
+  if (!s) return true;
+  if (/^https?:\/\/[^\s]+$/i.test(s)) return s.length <= 500;
+  var prefixo = 'data:image/jpeg;base64,';
+  if (s.indexOf(prefixo) !== 0) return false;
+  var b64 = s.slice(prefixo.length);
+  return b64.length <= 45000 && /^[A-Za-z0-9+/=]+$/.test(b64);
+}
+// Le as redes de um pedido; devolve {campos} ou {erro}.
+function redesDoPedido_(d) {
+  var campos = {};
+  var links = [['rede_facebook', 'Facebook'], ['rede_instagram', 'Instagram'],
+               ['rede_youtube', 'YouTube'], ['rede_tiktok', 'TikTok']];
+  for (var i = 0; i < links.length; i++) {
+    if (d[links[i][0]] === undefined) continue;
+    var link = normalizarLinkRede_(d[links[i][0]]);
+    if (link === null)
+      return { erro: 'Confira o link do ' + links[i][1] +
+                     '. Cole o link completo da pagina.' };
+    campos[links[i][0]] = link;
+  }
+  if (d.rede_whatsapp !== undefined) {
+    var numero = normalizarWhatsAppIgreja_(d.rede_whatsapp);
+    if (numero === null) return { erro: 'Confira o WhatsApp da igreja com DDD.' };
+    campos.rede_whatsapp = numero;
+  }
+  return { campos: campos };
+}
 
 // ---------- codigo de autenticacao (6 numeros) ----------
 function pedirCodigo_(d) {
@@ -275,6 +337,9 @@ function cadastrarIgreja_(d) {
     matriz = achar_('Igrejas', 'codigo_matriz', d.codigo_matriz);
     if (!matriz || matriz.tipo !== 'matriz') return erro_('Codigo da matriz nao confere.');
   }
+  var redesCadastro = redesDoPedido_(ig);
+  if (redesCadastro.erro) return erro_(redesCadastro.erro);
+  if (!logoValida_(ig.logo_url)) return erro_('Logo invalida. Tente outra imagem.');
   var igreja = { id: uid_(), nome: ig.nome, telefone: ig.telefone || '', email: ig.email || '',
     endereco: montarEndereco_(ig), cnpj: ig.cnpj || '', chave_pix: ig.chave_pix || '',
     endereco_rua: String(ig.endereco_rua || ''), endereco_numero: String(ig.endereco_numero || ''),
@@ -286,9 +351,17 @@ function cadastrarIgreja_(d) {
     logo_url: ig.logo_url || '', tipo: tipo, matriz_id: matriz ? matriz.id : '',
     codigo_matriz: tipo === 'matriz' ? codigoCurto_('MATRIZ') : matriz.codigo_matriz,
     codigo_convite: codigoCurto_('CONVITE'), numero_aviso_pix: ig.numero_aviso_pix || '',
+    rede_facebook: redesCadastro.campos.rede_facebook || '',
+    rede_instagram: redesCadastro.campos.rede_instagram || '',
+    rede_youtube: redesCadastro.campos.rede_youtube || '',
+    rede_tiktok: redesCadastro.campos.rede_tiktok || '',
+    rede_whatsapp: redesCadastro.campos.rede_whatsapp || '',
     criado_em: agoraISO_() };
   inserir_('Igrejas', igreja);
   if (pastor.funcao !== 'pastor' && pastor.funcao !== 'pastora') pastor.funcao = 'pastor';
+  // Responsavel pelo cadastro da igreja sempre administrador/gestor,
+  // sem escolha de permissao: papel enviado no pedido e ignorado.
+  pastor.papel = 'administrador';
   var u = criarUsuario_(igreja.id, pastor, 'administrador');
   return { ok: true, token: novaSessao_(u.id), usuario: publicoUsuario_(u, true),
            igreja: publicoIgreja_(igreja, true) };
@@ -513,7 +586,9 @@ function montarCarteirinha_(c) {
   var ig = achar_('Igrejas', 'id', c.igreja_id);
   return { codigo: c.id + '.' + c.assinatura, validade: dataISO_(c.validade),
     emitida_em: dataISO_(c.emitida_em), pastor_presidente: c.pastor_presidente,
-    membro: publicoUsuario_(membro), igreja: ig ? { nome: ig.nome, cnpj: ig.cnpj, endereco: ig.endereco } : null,
+    membro: publicoUsuario_(membro),
+    igreja: ig ? { nome: ig.nome, cnpj: ig.cnpj, endereco: ig.endereco,
+                   logo_url: ig.logo_url || '' } : null,
     frase: 'Valida em todo o territorio brasileiro',
     valida: new Date(c.validade).getTime() >= Date.now() };
 }
@@ -951,8 +1026,16 @@ function doPost(e) {
       if (u.papel !== 'administrador') return json_(erro_('So o administrador altera a igreja.'));
       var minha = achar_('Igrejas', 'id', u.igreja_id);
       var campos = {};
-      ['nome','telefone','email','cnpj','chave_pix','logo_url','numero_aviso_pix']
+      ['nome','telefone','email','cnpj','chave_pix','numero_aviso_pix']
         .forEach(function (c) { if (d[c] !== undefined) campos[c] = d[c]; });
+      if (d.logo_url !== undefined) {
+        if (!logoValida_(d.logo_url))
+          return json_(erro_('Logo invalida. Tente outra imagem.'));
+        campos.logo_url = String(d.logo_url || '').trim();
+      }
+      var redes = redesDoPedido_(d);
+      if (redes.erro) return json_(erro_(redes.erro));
+      Object.keys(redes.campos).forEach(function (c) { campos[c] = redes.campos[c]; });
       if (d.endereco !== undefined || d.endereco_rua !== undefined ||
           d.endereco_numero !== undefined || d.endereco_complemento !== undefined ||
           d.endereco_cep !== undefined || d.endereco_bairro !== undefined ||
