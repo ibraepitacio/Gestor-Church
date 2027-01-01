@@ -19,10 +19,12 @@
 var ABAS = {
   Igrejas: ['id','nome','telefone','email','endereco','cnpj','chave_pix','logo_url',
             'tipo','matriz_id','codigo_matriz','codigo_convite','numero_aviso_pix','criado_em',
-            'endereco_rua','endereco_numero','endereco_complemento'],
+            'endereco_rua','endereco_numero','endereco_complemento',
+            'endereco_cep','endereco_bairro','endereco_cidade','endereco_estado'],
   Usuarios: ['id','igreja_id','nome','telefone','email','nascimento','endereco',
              'funcao','atividade','papel','sal','senha_hash','foto_url','criado_em',
-             'cpf','rg','endereco_rua','endereco_numero','endereco_complemento'],
+             'cpf','rg','endereco_rua','endereco_numero','endereco_complemento',
+             'endereco_cep','endereco_bairro','endereco_cidade','endereco_estado'],
   Codigos: ['destino','canal','finalidade','codigo','expira_em','usado','criado_em'],
   Sessoes: ['token','usuario_id','expira_em','criado_em'],
   Lancamentos: ['id','igreja_id','tipo','categoria','valor','data','forma',
@@ -30,7 +32,8 @@ var ABAS = {
   Avisos: ['id','igreja_id','titulo','texto','autor','criado_em'],
   Celulas: ['id','igreja_id','nome','lider','hospedeiro','endereco','dia','horario','status','arquivos','criado_em',
             'endereco_rua','endereco_numero','endereco_complemento',
-            'vice_lider','lider_id','vice_lider_id'],
+            'vice_lider','lider_id','vice_lider_id',
+            'endereco_cep','endereco_bairro','endereco_cidade','endereco_estado'],
   MensagensCelula: ['id','celula_id','igreja_id','texto','autor','autor_id','criado_em'],
   Textos: ['igreja_id','chave','texto','atualizado_em'],
   Carteirinhas: ['id','usuario_id','igreja_id','emitida_em','validade','assinatura','pastor_presidente'],
@@ -102,16 +105,29 @@ function montarEndereco_(d) {
   var rua = String(d.endereco_rua || '').trim();
   var numero = String(d.endereco_numero || '').trim();
   var comp = String(d.endereco_complemento || '').trim();
-  if (!rua && !numero && !comp) return String(d.endereco || '');
+  var bairro = String(d.endereco_bairro || '').trim();
+  var cidade = String(d.endereco_cidade || '').trim();
+  var estado = String(d.endereco_estado || '').trim();
+  var cep = String(d.endereco_cep || '').replace(/[^0-9]/g, '');
+  if (!rua && !numero && !comp && !bairro && !cidade && !estado && !cep)
+    return String(d.endereco || '');
   var end = rua;
   if (numero) end += (end ? ', ' : '') + 'n\u00ba ' + numero;
   if (comp) end += (end ? ' - ' : '') + comp;
+  if (bairro) end += (end ? ', ' : '') + bairro;
+  if (cidade) end += (end ? ', ' : '') + cidade + (estado ? '/' + estado : '');
+  else if (estado) end += (end ? ', ' : '') + estado;
+  if (cep) end += (end ? ' - CEP ' : 'CEP ') + cep;
   return end;
 }
 function partesEndereco_(d) {
   return { endereco: montarEndereco_(d),
     endereco_rua: String(d.endereco_rua || ''), endereco_numero: String(d.endereco_numero || ''),
-    endereco_complemento: String(d.endereco_complemento || '') };
+    endereco_complemento: String(d.endereco_complemento || ''),
+    endereco_cep: String(d.endereco_cep || '').replace(/[^0-9]/g, ''),
+    endereco_bairro: String(d.endereco_bairro || ''),
+    endereco_cidade: String(d.endereco_cidade || ''),
+    endereco_estado: String(d.endereco_estado || '') };
 }
 
 // ---------- senha e sessao ----------
@@ -136,6 +152,8 @@ function publicoUsuario_(u, comDocumentos) {
   var o = { id: u.id, igreja_id: u.igreja_id, nome: u.nome, telefone: u.telefone, email: u.email,
     nascimento: u.nascimento, endereco: u.endereco, endereco_rua: u.endereco_rua || '',
     endereco_numero: u.endereco_numero || '', endereco_complemento: u.endereco_complemento || '',
+    endereco_cep: u.endereco_cep || '', endereco_bairro: u.endereco_bairro || '',
+    endereco_cidade: u.endereco_cidade || '', endereco_estado: u.endereco_estado || '',
     funcao: u.funcao, atividade: u.atividade, papel: u.papel, foto_url: u.foto_url };
   // CPF/RG so para o proprio usuario (cadastro/entrar/meu perfil) e para o
   // administrador na tela Membros; nunca para outros membros nem na carteirinha.
@@ -148,7 +166,9 @@ function publicoIgreja_(ig, comCodigos) {
     cnpj: ig.cnpj, chave_pix: ig.chave_pix, logo_url: ig.logo_url, tipo: ig.tipo,
     matriz_id: ig.matriz_id, numero_aviso_pix: ig.numero_aviso_pix,
     endereco_rua: ig.endereco_rua || '', endereco_numero: ig.endereco_numero || '',
-    endereco_complemento: ig.endereco_complemento || '' };
+    endereco_complemento: ig.endereco_complemento || '',
+    endereco_cep: ig.endereco_cep || '', endereco_bairro: ig.endereco_bairro || '',
+    endereco_cidade: ig.endereco_cidade || '', endereco_estado: ig.endereco_estado || '' };
   if (comCodigos) { o.codigo_matriz = ig.codigo_matriz; o.codigo_convite = ig.codigo_convite; }
   return o;
 }
@@ -199,10 +219,15 @@ function criarUsuario_(igrejaId, d, papel) {
     email: String(d.email || '').trim().toLowerCase(), nascimento: d.nascimento || '',
     endereco: montarEndereco_(d), funcao: d.funcao || 'membro', atividade: d.atividade || '',
     papel: papel, sal: sal, senha_hash: hash_(sal, String(d.senha || '')),
-    foto_url: '', // foto entra depois, pela acao salvar_foto criado_em: agoraISO_(),
+    foto_url: '', // foto entra depois, pela acao salvar_foto
+    criado_em: agoraISO_(),
     cpf: String(d.cpf || '').replace(/[^0-9]/g, ''), rg: String(d.rg || ''),
     endereco_rua: String(d.endereco_rua || ''), endereco_numero: String(d.endereco_numero || ''),
-    endereco_complemento: String(d.endereco_complemento || '') };
+    endereco_complemento: String(d.endereco_complemento || ''),
+    endereco_cep: String(d.endereco_cep || '').replace(/[^0-9]/g, ''),
+    endereco_bairro: String(d.endereco_bairro || ''),
+    endereco_cidade: String(d.endereco_cidade || ''),
+    endereco_estado: String(d.endereco_estado || '') };
   inserir_('Usuarios', u);
   return u;
 }
@@ -227,6 +252,10 @@ function cadastrarIgreja_(d) {
     endereco: montarEndereco_(ig), cnpj: ig.cnpj || '', chave_pix: ig.chave_pix || '',
     endereco_rua: String(ig.endereco_rua || ''), endereco_numero: String(ig.endereco_numero || ''),
     endereco_complemento: String(ig.endereco_complemento || ''),
+    endereco_cep: String(ig.endereco_cep || '').replace(/[^0-9]/g, ''),
+    endereco_bairro: String(ig.endereco_bairro || ''),
+    endereco_cidade: String(ig.endereco_cidade || ''),
+    endereco_estado: String(ig.endereco_estado || ''),
     logo_url: ig.logo_url || '', tipo: tipo, matriz_id: matriz ? matriz.id : '',
     codigo_matriz: tipo === 'matriz' ? codigoCurto_('MATRIZ') : matriz.codigo_matriz,
     codigo_convite: codigoCurto_('CONVITE'), numero_aviso_pix: ig.numero_aviso_pix || '',
@@ -383,6 +412,40 @@ function salvarDocumentos_(u, d) {
   atualizar_('Usuarios', u._linha, { cpf: cpf, rg: rg });
   var atualizado = achar_('Usuarios', 'id', u.id);
   return { ok: true, mensagem: 'CPF e RG salvos.',
+           usuario: publicoUsuario_(atualizado, true) };
+}
+
+// ---------- meus dados editaveis ----------
+// Cada um edita so os proprios dados (nome, telefone, e-mail, nascimento,
+// endereco com CEP, funcao, atividade, CPF e RG). Permissao/papel NAO muda
+// aqui: continua so do administrador, em definir_papel.
+function salvarMeusDados_(u, d) {
+  var nome = String(d.nome || '').trim();
+  if (!nome) return erro_('Digite o nome.');
+  var telefone = String(d.telefone || '').replace(/[^0-9]/g, '');
+  if (telefone && telefone.length < 10) return erro_('Digite o telefone com DDD.');
+  var email = String(d.email || '').trim().toLowerCase();
+  if (email && email.indexOf('@') < 0) return erro_('Confira o e-mail.');
+  if (email && email !== String(u.email || '').toLowerCase()) {
+    var outro = achar_('Usuarios', 'email', email);
+    if (outro && String(outro.id) !== String(u.id))
+      return erro_('Ja existe cadastro com este e-mail.');
+  }
+  var cpf = String(d.cpf || '').replace(/[^0-9]/g, '');
+  if (cpf && cpf.length !== 11) return erro_('Digite o CPF com 11 numeros.');
+  var funcoes = ['pastor','presbitero','diacono/diaconisa','missionario','membro'];
+  var atividades = ['louvor','midia','recepcao','criancas','intercessao',
+                    'jovens','limpeza','cozinha','seguranca','secretaria','tesouraria'];
+  var campos = { nome: nome, telefone: telefone, email: email || u.email,
+    nascimento: String(d.nascimento || ''),
+    funcao: funcoes.indexOf(d.funcao) >= 0 ? d.funcao : u.funcao,
+    atividade: atividades.indexOf(d.atividade) >= 0 ? d.atividade : (u.atividade || ''),
+    cpf: cpf, rg: String(d.rg || '').trim() };
+  var partes = partesEndereco_(d);
+  Object.keys(partes).forEach(function (c) { campos[c] = partes[c]; });
+  atualizar_('Usuarios', u._linha, campos);
+  var atualizado = achar_('Usuarios', 'id', u.id);
+  return { ok: true, mensagem: 'Dados salvos.',
            usuario: publicoUsuario_(atualizado, true) };
 }
 
@@ -614,6 +677,8 @@ function publicoCelula_(u, c) {
     endereco: c.endereco, endereco_rua: c.endereco_rua || '',
     endereco_numero: c.endereco_numero || '',
     endereco_complemento: c.endereco_complemento || '',
+    endereco_cep: c.endereco_cep || '', endereco_bairro: c.endereco_bairro || '',
+    endereco_cidade: c.endereco_cidade || '', endereco_estado: c.endereco_estado || '',
     dia: normalizarDiaCelula_(c.dia),
     horario: normalizarHorarioCelula_(c.horario),
     status: c.status, criado_em: c.criado_em,
@@ -666,6 +731,10 @@ function dadosCelula_(u, d) {
     endereco_rua: String(d.endereco_rua || ''),
     endereco_numero: String(d.endereco_numero || ''),
     endereco_complemento: String(d.endereco_complemento || ''),
+    endereco_cep: String(d.endereco_cep || '').replace(/[^0-9]/g, ''),
+    endereco_bairro: String(d.endereco_bairro || ''),
+    endereco_cidade: String(d.endereco_cidade || ''),
+    endereco_estado: String(d.endereco_estado || ''),
     dia: normalizarDiaCelula_(d.dia),
     horario: normalizarHorarioCelula_(d.horario),
     status: d.status || 'ativa', arquivos: d.arquivos || '' };
@@ -793,7 +862,9 @@ function doPost(e) {
       ['nome','telefone','email','cnpj','chave_pix','logo_url','numero_aviso_pix']
         .forEach(function (c) { if (d[c] !== undefined) campos[c] = d[c]; });
       if (d.endereco !== undefined || d.endereco_rua !== undefined ||
-          d.endereco_numero !== undefined || d.endereco_complemento !== undefined) {
+          d.endereco_numero !== undefined || d.endereco_complemento !== undefined ||
+          d.endereco_cep !== undefined || d.endereco_bairro !== undefined ||
+          d.endereco_cidade !== undefined || d.endereco_estado !== undefined) {
         var partes = partesEndereco_(d);
         Object.keys(partes).forEach(function (c) { campos[c] = partes[c]; });
       }
@@ -885,6 +956,7 @@ function doPost(e) {
     }
     if (acao === 'salvar_foto') return json_(salvarFoto_(u, d));
     if (acao === 'salvar_documentos') return json_(salvarDocumentos_(u, d));
+    if (acao === 'salvar_meus_dados') return json_(salvarMeusDados_(u, d));
     if (acao === 'emitir_carteirinha') return json_(emitirCarteirinha_(u, d));
     if (acao === 'minha_carteirinha') return json_(minhaCarteirinha_(u));
     return json_(erro_('Acao desconhecida: ' + acao));
