@@ -650,8 +650,20 @@ function ehLiderCelula_(u, c) {
   var vice = c.vice_lider_id ? porId(c.vice_lider_id) : porNome(c.vice_lider);
   return !!(lider || vice);
 }
+// Regra do Reginaldo: a palavra/mensagem da celula e liberada para todos
+// os lideres e vice-lideres de todas as celulas da igreja (nao so da
+// celula da pessoa). Membro comum, que nao e lider/vice de nenhuma
+// celula, continua sem acesso. Postar continua so do gestor.
+function ehLiderAlgumaCelula_(u) {
+  if (!u) return false;
+  var ids = idsAlcancaveis_(u);
+  return linhas_('Celulas').some(function (c) {
+    return ids.indexOf(c.igreja_id) >= 0 && ehLiderCelula_(u, c);
+  });
+}
 function podeVerMensagemCelula_(u, c) {
-  return ehGestor_(u) || ehLiderCelula_(u, c);
+  if (!u || !c || idsAlcancaveis_(u).indexOf(c.igreja_id) < 0) return false;
+  return ehGestor_(u) || ehLiderAlgumaCelula_(u);
 }
 function mensagensDaCelula_(celulaId, soEsta) {
   var ids = [String(celulaId)];
