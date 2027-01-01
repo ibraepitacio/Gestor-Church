@@ -772,7 +772,31 @@ function podeVerMensagemCelula_(u, c) {
   if (!u || !c || idsAlcancaveis_(u).indexOf(c.igreja_id) < 0) return false;
   return ehGestor_(u) || ehLiderAlgumaCelula_(u);
 }
-function mensagensDaCelula_(celulaId, soEsta) {
+// Link direto de download: o link /view abre o aplicativo do Drive no
+// Android e pede "Selecionar uma conta" do Google. O download direto
+// (drive.usercontent.google.com) baixa o PDF sem login, desde que o
+// arquivo esteja compartilhado como "qualquer pessoa com o link".
+function linkPdfDireto_(pdfId, pdfUrl) {
+  var id = String(pdfId || '').trim();
+  if (!id) {
+    var m = String(pdfUrl || '').match(/\/file\/d\/([\w-]+)/) ||
+            String(pdfUrl || '').match(/[?&]id=([\w-]+)/);
+    if (m) id = m[1];
+  }
+  if (!id) return String(pdfUrl || '');
+  return 'https://drive.usercontent.google.com/download?id=' +
+         encodeURIComponent(id) + '&export=download&confirm=t';
+}
+function garantirPdfAberto_(pdfId) {
+  if (!pdfId) return;
+  try {
+    var arquivo = DriveApp.getFileById(String(pdfId));
+    if (arquivo.getSharingAccess() !== DriveApp.Access.ANYONE_WITH_LINK)
+      arquivo.setSharing(DriveApp.Access.ANYONE_WITH_LINK,
+                         DriveApp.Permission.VIEW);
+  } catch (e) { /* PDF fora do Drive: a leitura segue mesmo assim */ }
+}
+function mensagensDaCelula_(celulaId, soEsta, garantirPdf) {
   var ids = [String(celulaId)];
   if (!soEsta) {
     var c = achar_('Celulas', 'id', celulaId || '');
@@ -794,9 +818,13 @@ function mensagensDaCelula_(celulaId, soEsta) {
     };
     var criado = String(m.criado_em || '');
     if (!/^\d{4}-\d{2}-\d{2}/.test(criado)) criado = '';
+    // Corrige PDFs ja postados sem compartilhamento aberto (so na
+    // leitura da mensagem, para nao pesar a lista de celulas).
+    if (garantirPdf) garantirPdfAberto_(m.pdf_id);
     return { id: m.id, celula_id: m.celula_id, texto: limpo(m.texto),
              autor: limpo(m.autor), criado_em: criado,
-             pdf_nome: limpo(m.pdf_nome), pdf_url: m.pdf_url || '',
+             pdf_nome: limpo(m.pdf_nome),
+             pdf_url: linkPdfDireto_(m.pdf_id, m.pdf_url),
              pdf_tamanho: Number(m.pdf_tamanho) || 0 };
   });
 }
@@ -962,7 +990,7 @@ function guardarPdfCelula_(base64, nomeArquivo) {
     Utilities.newBlob(bytes, 'application/pdf', nome));
   arquivo.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
   return { id: arquivo.getId(), nome: nome, tamanho: bytes.length,
-           url: 'https://drive.google.com/file/d/' + arquivo.getId() + '/view' };
+           url: linkPdfDireto_(arquivo.getId(), '') };
 }
 function postarMensagemCelula_(u, d) {
   if (!ehGestor_(u))
@@ -1063,7 +1091,7 @@ function lerMensagemCelula_(u, d) {
   if (!podeVerMensagemCelula_(u, c))
     return erro_('A mensagem da celula e so para o lider e o vice-lider.');
   return { ok: true, celula: publicoCelula_(u, c),
-           mensagens: mensagensDaCelula_(c.id) };
+           mensagens: mensagensDaCelula_(c.id, false, true) };
 }
 
 // ---------- rotas ----------
