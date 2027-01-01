@@ -125,18 +125,34 @@ function campo(id, rotulo, tipo, valor, extra) {
     esc(valor || '') + '" ' + (extra || '') + '>';
 }
 function campoSenha(id, rotulo) {
+  // Olhinho animado: senha visível, olho aberto; escondida, olho fechado.
   return '<label for="' + id + '">' + esc(rotulo) + '</label>' +
     '<div class="campo-senha"><input id="' + id +
     '" type="password" autocomplete="current-password">' +
-    '<button type="button" class="olhinho" data-olho="' + id +
-    '" aria-label="Mostrar ou esconder a senha">👁</button></div>';
+    '<button type="button" class="olhinho olho-fechado" data-olho="' + id +
+    '" aria-label="Mostrar a senha" aria-pressed="false">' +
+    '<svg viewBox="0 0 48 36" aria-hidden="true" focusable="false">' +
+    '<g class="olho-abertura">' +
+    '<path class="olho-forma" d="M3 18 Q24 -2 45 18 Q24 38 3 18 Z"></path>' +
+    '<circle class="olho-iris" cx="24" cy="18" r="7"></circle>' +
+    '<circle class="olho-pupila" cx="24" cy="18" r="3"></circle>' +
+    '</g>' +
+    '<path class="olho-palpebra" d="M5 15 Q24 27 43 15"></path>' +
+    '<path class="olho-cilios" d="M13 24 l-2 5 M24 27 l0 5 M35 24 l2 5"></path>' +
+    '</svg></button></div>';
 }
 function ligarOlhinhos() {
   var botoes = app.querySelectorAll('[data-olho]');
   Array.prototype.forEach.call(botoes, function (b) {
     b.addEventListener('click', function () {
       var input = document.getElementById(b.getAttribute('data-olho'));
-      input.type = input.type === 'password' ? 'text' : 'password';
+      var visivel = input.type === 'password';
+      input.type = visivel ? 'text' : 'password';
+      b.classList.toggle('olho-aberto', visivel);
+      b.classList.toggle('olho-fechado', !visivel);
+      b.setAttribute('aria-pressed', visivel ? 'true' : 'false');
+      b.setAttribute('aria-label',
+        visivel ? 'Esconder a senha' : 'Mostrar a senha');
       input.focus();
     });
   });

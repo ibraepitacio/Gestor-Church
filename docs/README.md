@@ -43,3 +43,6 @@ No repositório `ibraepitacio/Gestor-Church`:
   célula; **Editar célula** só para o gestor e o líder daquela célula;
   administrador edita/apaga a mensagem (atual e histórico), com
   confirmação ao apagar.
+- v1.4.3 (igual ao Android): olhinho da senha animado em todos os campos
+  de senha — senha visível, olho aberto; ao esconder, o olho fecha com
+  movimento (piscada).
