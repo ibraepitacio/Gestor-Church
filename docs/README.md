@@ -1,0 +1,40 @@
+# Gestor Church para iPhone (iOS)
+
+Versão instalável na tela inicial do iPhone (PWA), sem Mac e sem App Store.
+Usa o **mesmo servidor e o mesmo banco de dados** do aplicativo Android
+(Google Apps Script + planilha), então membros, células, avisos, dízimos e
+textos são os mesmos nos dois aparelhos.
+
+## Arquivos
+
+- `index.html` — entrada, com as marcas do iPhone (tela cheia, ícone)
+- `app.js` — aplicativo inteiro (telas e regras de permissão)
+- `style.css` — visual azul #215F9A, botões com movimento ao tocar
+- `manifest.webmanifest` — nome, ícone e tela cheia
+- `sw.js` — guarda a casca do aplicativo no aparelho
+- `qrcode.js` — gerador de QR Code (Kazuhiko Arase, licença MIT)
+- `icons/` — ícone azul com igreja e cruz (192, 512 e 180 para o iPhone)
+
+## Como publicar (GitHub Pages)
+
+No repositório `ibraepitacio/Gestor-Church`:
+
+1. Copiar esta pasta para `docs/` na raiz do repositório
+   (`docs/index.html`, `docs/app.js` etc.).
+2. Em **Settings → Pages**, escolher **Deploy from a branch**,
+   branch `main`, pasta `/docs`, e salvar.
+3. O endereço fica `https://ibraepitacio.github.io/Gestor-Church/`.
+
+## Como instalar no iPhone
+
+1. Abrir o endereço no **Safari** (precisa ser o Safari).
+2. Tocar em **Compartilhar** → **Adicionar à Tela de Início** → **Adicionar**.
+3. O ícone do Gestor Church aparece na tela inicial e abre em tela cheia.
+
+## Limitações honestas do iPhone
+
+- Não é aplicativo da App Store: instala só pelo Safari, do jeito acima.
+- Notificação de aviso novo não chega sozinha como no Android; o aviso
+  aparece no sininho e na janela ao abrir o aplicativo.
+- Sem internet, abre a casca guardada, mas os dados precisam do servidor.
+- A leitura em voz alta (▶ Ouvir) usa a voz do próprio iPhone.

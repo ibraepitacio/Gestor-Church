@@ -1,0 +1,1494 @@
+'use strict';
+/* Gestor Church para iPhone (PWA instalável pela tela inicial).
+   Mesmo servidor e mesmo banco de dados do aplicativo Android. */
+var URL_SERVIDOR = 'https://script.google.com/macros/s/AKfycbzmh74elPycpp75x_QKjls0f22DMYm4CkpWSpWBPdGao9GS5LuMo7Z0MJvYXO6UAvCM/exec';
+/* QR Pix do Reginaldo (sem valor fixo), o mesmo do Android. */
+var PIX_QR_PADRAO = '00020101021126950014BR.GOV.BCB.PIX2573pix-qr.mercadopago.com/instore/ol/v2/ALJ2uBck6rXbLc9btsn7sz94o6PLXj4UuTyL5204000053039865802BR5925INSTITUTO SOLIDARE INSTIT6009SAO PAULO62080504mpis63043FEC';
+
+var ATIVIDADES = [
+  ['louvor', 'Louvor'], ['midia', 'Mídia'], ['recepcao', 'Recepção'],
+  ['criancas', 'Crianças'], ['intercessao', 'Intercessão'],
+  ['jovens', 'Jovens'], ['limpeza', 'Limpeza'], ['cozinha', 'Cozinha'],
+  ['seguranca', 'Segurança'], ['secretaria', 'Secretaria'],
+  ['tesouraria', 'Tesouraria']
+];
+var FUNCOES = [
+  ['pastor', 'Pastor'], ['pastora', 'Pastora'],
+  ['presbitero', 'Presbítero'], ['diacono/diaconisa', 'Diácono/diaconisa'],
+  ['missionario', 'Missionário'], ['membro', 'Membro']
+];
+var PAPEIS = [
+  ['administrador', 'Administrador'], ['auxiliar', 'Auxiliar'],
+  ['membro', 'Membro']
+];
+var FORMAS = [['pix', 'Pix'], ['dinheiro', 'Dinheiro'], ['cartao', 'Cartão']];
+
+var estado = {
+  token: localStorage.getItem('gc_token') || '',
+  usuario: lerGuardado('gc_usuario'),
+  igreja: lerGuardado('gc_igreja')
+};
+var chamadasRede = 0;
+
+function lerGuardado(chave) {
+  try { return JSON.parse(localStorage.getItem(chave) || 'null'); }
+  catch (e) { return null; }
+}
+function guardarSessao() {
+  if (estado.token) localStorage.setItem('gc_token', estado.token);
+  else localStorage.removeItem('gc_token');
+  localStorage.setItem('gc_usuario', JSON.stringify(estado.usuario));
+  localStorage.setItem('gc_igreja', JSON.stringify(estado.igreja));
+}
+function ehAdmin() {
+  return estado.usuario && estado.usuario.papel === 'administrador';
+}
+function ehGestor() {
+  return estado.usuario &&
+    (estado.usuario.papel === 'administrador' ||
+     estado.usuario.papel === 'auxiliar');
+}
+function rotuloDe(lista, valor) {
+  for (var i = 0; i < lista.length; i++)
+    if (lista[i][0] === valor) return lista[i][1];
+  return valor || '';
+}
+
+/* ---------- servidor ---------- */
+function api(acao, dados) {
+  chamadasRede++;
+  document.getElementById('barra-rede').hidden = false;
+  var corpo = { acao: acao, dados: dados || {} };
+  if (estado.token) corpo.token = estado.token;
+  /* text/plain evita a pré-verificação (preflight) que o Apps Script
+     não responde; o servidor lê o JSON do corpo do mesmo jeito. */
+  return fetch(URL_SERVIDOR, {
+    method: 'POST',
+    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+    body: JSON.stringify(corpo)
+  }).then(function (resp) { return resp.text(); })
+    .then(function (texto) {
+      var json;
+      try { json = JSON.parse(texto); }
+      catch (e) { throw new Error('Resposta inesperada do servidor.'); }
+      if (!json.ok) throw new Error(json.erro || 'O servidor recusou o pedido.');
+      return json;
+    })
+    .catch(function (e) {
+      if (e instanceof TypeError)
+        throw new Error('Sem ligação com o servidor. Confira a internet.');
+      throw e;
+    })
+    .then(function (json) { fimRede(); return json; },
+          function (e) { fimRede(); throw e; });
+}
+function fimRede() {
+  chamadasRede = Math.max(0, chamadasRede - 1);
+  if (!chamadasRede) document.getElementById('barra-rede').hidden = true;
+}
+
+/* ---------- peças de tela ---------- */
+var app = document.getElementById('app');
+function esc(s) {
+  return String(s == null ? '' : s)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+function tela(html) {
+  pararOuvir();
+  app.innerHTML = html;
+  window.scrollTo(0, 0);
+  ligarOlhinhos();
+  ligarCeps();
+}
+function aviso(msg) {
+  var el = document.getElementById('aviso');
+  el.textContent = msg;
+  el.hidden = false;
+  clearTimeout(aviso._t);
+  aviso._t = setTimeout(function () { el.hidden = true; }, 4200);
+}
+function erro(e) { aviso(e.message || String(e)); }
+function ocupado(botao, promessa) {
+  if (botao) botao.disabled = true;
+  return promessa.then(function (r) {
+    if (botao) botao.disabled = false;
+    return r;
+  }, function (e) {
+    if (botao) botao.disabled = false;
+    throw e;
+  });
+}
+function campo(id, rotulo, tipo, valor, extra) {
+  return '<label for="' + id + '">' + esc(rotulo) + '</label>' +
+    '<input id="' + id + '" type="' + (tipo || 'text') + '" value="' +
+    esc(valor || '') + '" ' + (extra || '') + '>';
+}
+function campoSenha(id, rotulo) {
+  return '<label for="' + id + '">' + esc(rotulo) + '</label>' +
+    '<div class="campo-senha"><input id="' + id +
+    '" type="password" autocomplete="current-password">' +
+    '<button type="button" class="olhinho" data-olho="' + id +
+    '" aria-label="Mostrar ou esconder a senha">👁</button></div>';
+}
+function ligarOlhinhos() {
+  var botoes = app.querySelectorAll('[data-olho]');
+  Array.prototype.forEach.call(botoes, function (b) {
+    b.addEventListener('click', function () {
+      var input = document.getElementById(b.getAttribute('data-olho'));
+      input.type = input.type === 'password' ? 'text' : 'password';
+      input.focus();
+    });
+  });
+}
+function escolha(id, rotulo, opcoes, atual) {
+  var html = '<label for="' + id + '">' + esc(rotulo) + '</label>' +
+    '<select id="' + id + '">';
+  opcoes.forEach(function (o) {
+    html += '<option value="' + esc(o[0]) + '"' +
+      (o[0] === atual ? ' selected' : '') + '>' + esc(o[1]) + '</option>';
+  });
+  return html + '</select>';
+}
+function valor(id) {
+  var el = document.getElementById(id);
+  return el ? el.value.trim() : '';
+}
+function botaoVoltar(destino) {
+  return '<button type="button" class="botao-claro" id="btn-voltar">Voltar</button>';
+}
+function ligarVoltar(fn) {
+  document.getElementById('btn-voltar').addEventListener('click', fn);
+}
+function moeda(v) {
+  return 'R$ ' + Number(v || 0).toFixed(2).replace('.', ',');
+}
+function dataBR(iso) {
+  var p = String(iso || '').slice(0, 10).split('-');
+  return p.length === 3 ? p[2] + '/' + p[1] + '/' + p[0] : (iso || '');
+}
+function hojeISO() {
+  var d = new Date();
+  return d.getFullYear() + '-' +
+    String(d.getMonth() + 1).padStart(2, '0') + '-' +
+    String(d.getDate()).padStart(2, '0');
+}
+
+/* Endereço com CEP que busca rua/bairro/cidade/estado (ViaCEP). */
+function camposEndereco(prefixo, d) {
+  d = d || {};
+  return campo(prefixo + '-cep', 'CEP', 'tel', d.endereco_cep,
+      'inputmode="numeric" maxlength="9" data-cep="' + prefixo + '"') +
+    campo(prefixo + '-rua', 'Rua', 'text', d.endereco_rua) +
+    campo(prefixo + '-numero', 'Número', 'text', d.endereco_numero) +
+    campo(prefixo + '-complemento', 'Complemento', 'text',
+      d.endereco_complemento) +
+    campo(prefixo + '-bairro', 'Bairro', 'text', d.endereco_bairro) +
+    campo(prefixo + '-cidade', 'Cidade', 'text', d.endereco_cidade) +
+    campo(prefixo + '-estado', 'Estado', 'text', d.endereco_estado,
+      'maxlength="2"');
+}
+function lerEndereco(prefixo) {
+  return {
+    endereco_cep: valor(prefixo + '-cep').replace(/[^0-9]/g, ''),
+    endereco_rua: valor(prefixo + '-rua'),
+    endereco_numero: valor(prefixo + '-numero'),
+    endereco_complemento: valor(prefixo + '-complemento'),
+    endereco_bairro: valor(prefixo + '-bairro'),
+    endereco_cidade: valor(prefixo + '-cidade'),
+    endereco_estado: valor(prefixo + '-estado').toUpperCase()
+  };
+}
+function ligarCeps() {
+  var ceps = app.querySelectorAll('[data-cep]');
+  Array.prototype.forEach.call(ceps, function (input) {
+    input.addEventListener('input', function () {
+      var digitos = input.value.replace(/[^0-9]/g, '');
+      if (digitos.length !== 8) return;
+      var prefixo = input.getAttribute('data-cep');
+      fetch('https://viacep.com.br/ws/' + digitos + '/json/')
+        .then(function (r) { return r.json(); })
+        .then(function (j) {
+          if (j.erro) return;
+          var por = function (sufixo, v) {
+            var el = document.getElementById(prefixo + sufixo);
+            if (el && v) el.value = v;
+          };
+          por('-rua', j.logradouro);
+          por('-bairro', j.bairro);
+          por('-cidade', j.localidade);
+          por('-estado', j.uf);
+        }).catch(function () {});
+    });
+  });
+}
+
+/* Foto/imagem reduzida no aparelho antes de enviar. */
+function reduzirImagem(arquivo, maxLado, qualidade) {
+  return new Promise(function (resolve, reject) {
+    var url = URL.createObjectURL(arquivo);
+    var img = new Image();
+    img.onload = function () {
+      URL.revokeObjectURL(url);
+      var escala = Math.min(1, maxLado / Math.max(img.width, img.height));
+      var canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round(img.width * escala));
+      canvas.height = Math.max(1, Math.round(img.height * escala));
+      canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+      var q = qualidade || 0.82;
+      var dataUrl = canvas.toDataURL('image/jpeg', q);
+      while (dataUrl.length > 44000 && q > 0.35) {
+        q -= 0.12;
+        dataUrl = canvas.toDataURL('image/jpeg', q);
+      }
+      resolve(dataUrl);
+    };
+    img.onerror = function () {
+      URL.revokeObjectURL(url);
+      reject(new Error('Não consegui ler essa imagem.'));
+    };
+    img.src = url;
+  });
+}
+function copiar(texto, mensagem) {
+  function feito() { aviso(mensagem || 'Copiado.'); }
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(texto).then(feito, function () {
+      copiarReserva(texto); feito();
+    });
+  } else { copiarReserva(texto); feito(); }
+}
+function copiarReserva(texto) {
+  var ta = document.createElement('textarea');
+  ta.value = texto;
+  ta.style.position = 'fixed';
+  ta.style.opacity = '0';
+  document.body.appendChild(ta);
+  ta.select();
+  try { document.execCommand('copy'); } catch (e) {}
+  document.body.removeChild(ta);
+}
+function compartilhar(texto) {
+  if (navigator.share) {
+    navigator.share({ text: texto }).catch(function () {});
+  } else copiar(texto);
+}
+
+/* ---------- Pix ---------- */
+function pixCopiaECola(chave, valorPix, nomeIgreja, descricao) {
+  function campoPix(id, v) {
+    return id + String(v.length).padStart(2, '0') + v;
+  }
+  function limpar(s, max) {
+    s = String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^A-Za-z0-9 ]/g, ' ').trim().toUpperCase();
+    return s.slice(0, max).trim();
+  }
+  var nome = limpar(nomeIgreja, 25) || 'IGREJA';
+  var conta = campoPix('00', 'BR.GOV.BCB.PIX') +
+    campoPix('01', String(chave).trim()) +
+    (descricao ? campoPix('02', limpar(descricao, 40)) : '');
+  var payload = campoPix('00', '01') + campoPix('26', conta) +
+    campoPix('52', '0000') + campoPix('53', '986') +
+    (valorPix > 0 ? campoPix('54', valorPix.toFixed(2)) : '') +
+    campoPix('58', 'BR') + campoPix('59', nome) +
+    campoPix('60', 'BRASIL') + campoPix('62', campoPix('05', '***')) +
+    '6304';
+  var crc = 0xFFFF;
+  for (var i = 0; i < payload.length; i++) {
+    crc ^= payload.charCodeAt(i) << 8;
+    for (var j = 0; j < 8; j++) {
+      crc = (crc & 0x8000) ? ((crc << 1) ^ 0x1021) : (crc << 1);
+      crc &= 0xFFFF;
+    }
+  }
+  return payload + crc.toString(16).toUpperCase().padStart(4, '0');
+}
+function usarQrPixPadrao() {
+  if (!estado.igreja) return true;
+  var nome = String(estado.igreja.nome || '').normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  if (nome.indexOf('batista da redencao') >= 0) return true;
+  return !String(estado.igreja.chave_pix || '').trim();
+}
+function mostrarQr(el, conteudo) {
+  el.innerHTML = '';
+  try {
+    var qr = qrcode(0, 'M');
+    qr.addData(conteudo);
+    qr.make();
+    el.innerHTML = qr.createImgTag(6, 12);
+    var img = el.querySelector('img');
+    if (img) img.alt = 'QR Code Pix';
+  } catch (e) {
+    el.innerHTML = '<p>Use o botão Copiar código Pix.</p>';
+  }
+}
+
+/* ---------- ouvir texto ---------- */
+function ouvir(texto) {
+  if (!('speechSynthesis' in window)) {
+    aviso('Este aparelho não tem leitura de texto.');
+    return;
+  }
+  pararOuvir();
+  var fala = new SpeechSynthesisUtterance(texto);
+  fala.lang = 'pt-BR';
+  var vozes = speechSynthesis.getVoices();
+  for (var i = 0; i < vozes.length; i++) {
+    if (/^pt/i.test(vozes[i].lang)) { fala.voice = vozes[i]; break; }
+  }
+  speechSynthesis.speak(fala);
+}
+function pararOuvir() {
+  if ('speechSynthesis' in window) speechSynthesis.cancel();
+}
+
+/* ---------- entrada ---------- */
+function instaladoNaTelaInicial() {
+  return window.navigator.standalone === true ||
+    window.matchMedia('(display-mode: standalone)').matches;
+}
+function telaInicial() {
+  var convite = new URLSearchParams(location.search).get('convite');
+  if (convite) { telaSouMembro(convite); return; }
+  tela(
+    '<h1 class="centro">Gestor Church</h1>' +
+    '<button type="button" id="btn-igreja">Sou da igreja</button>' +
+    '<button type="button" id="btn-membro">Sou membro</button>' +
+    '<button type="button" class="botao-claro" id="btn-entrar">Entrar</button>' +
+    (instaladoNaTelaInicial() ? '' :
+      '<p class="cinza centro">Para instalar no iPhone: toque em ' +
+      'Compartilhar e depois em Adicionar à Tela de Início.</p>')
+  );
+  document.getElementById('btn-igreja').onclick = telaCadastrarIgreja;
+  document.getElementById('btn-membro').onclick = function () {
+    telaSouMembro('');
+  };
+  document.getElementById('btn-entrar').onclick = telaEntrar;
+}
+function entrarComSessao(json) {
+  estado.token = json.token;
+  estado.usuario = json.usuario;
+  estado.igreja = json.igreja;
+  guardarSessao();
+  telaPainel();
+}
+function telaEntrar() {
+  tela(
+    '<h1>Entrar</h1>' +
+    campo('email', 'E-mail', 'email', '', 'autocomplete="email"') +
+    campoSenha('senha', 'Senha') +
+    '<button type="button" id="btn-entrar">Entrar</button>' +
+    '<button type="button" class="botao-claro" id="btn-esqueci">' +
+    'Esqueci minha senha</button>' + botaoVoltar()
+  );
+  ligarVoltar(telaInicial);
+  document.getElementById('btn-esqueci').onclick = telaEsqueciSenha;
+  document.getElementById('btn-entrar').onclick = function () {
+    var b = this;
+    ocupado(b, api('entrar', {
+      email: valor('email'), senha: valor('senha')
+    })).then(entrarComSessao).catch(erro);
+  };
+}
+function telaEsqueciSenha() {
+  tela(
+    '<h1>Esqueci minha senha</h1>' +
+    campo('email', 'E-mail', 'email', '', 'autocomplete="email"') +
+    '<button type="button" id="btn-codigo">Receber código por e-mail</button>' +
+    campo('codigo', 'Código de 6 números', 'tel', '',
+      'inputmode="numeric" maxlength="6"') +
+    campoSenha('nova-senha', 'Nova senha') +
+    campoSenha('confirma-senha', 'Confirmar nova senha') +
+    '<button type="button" class="botao-verde" id="btn-trocar">' +
+    'Trocar senha</button>' + botaoVoltar()
+  );
+  ligarVoltar(telaEntrar);
+  document.getElementById('btn-codigo').onclick = function () {
+    ocupado(this, api('pedir_codigo', {
+      destino: valor('email'), canal: 'email', finalidade: 'senha'
+    })).then(function (j) { aviso(j.mensagem || 'Código enviado.'); })
+      .catch(erro);
+  };
+  document.getElementById('btn-trocar').onclick = function () {
+    if (valor('nova-senha') !== valor('confirma-senha')) {
+      aviso('As senhas não conferem.');
+      return;
+    }
+    ocupado(this, api('redefinir_senha', {
+      email: valor('email'),
+      destino_autenticacao: valor('email'),
+      codigo_autenticacao: valor('codigo'),
+      nova_senha: valor('nova-senha')
+    })).then(function () {
+      aviso('Senha trocada. Agora é só entrar.');
+      telaEntrar();
+    }).catch(erro);
+  };
+}
+
+/* ---------- cadastro de membro (sem função) ---------- */
+function telaSouMembro(codigo) {
+  tela(
+    '<h1>Sou membro</h1>' +
+    campo('codigo-convite', 'Código de convite da igreja', 'text', codigo) +
+    '<button type="button" id="btn-conferir">Conferir igreja</button>' +
+    '<div id="igreja-convite"></div>' + botaoVoltar()
+  );
+  ligarVoltar(telaInicial);
+  function conferir() {
+    var cod = valor('codigo-convite');
+    if (!cod) { aviso('Digite o código de convite.'); return; }
+    api('igreja_por_convite', { codigo_convite: cod })
+      .then(function (j) {
+        var area = document.getElementById('igreja-convite');
+        area.innerHTML =
+          '<div class="cartao"><b>' + esc(j.igreja.nome) + '</b>' +
+          (j.igreja.endereco ?
+            '<br><span class="cinza">' + esc(j.igreja.endereco) +
+            '</span>' : '') + '</div>' +
+          '<button type="button" class="botao-verde" id="btn-minha-igreja">' +
+          'Esta é a minha igreja</button>';
+        document.getElementById('btn-minha-igreja').onclick = function () {
+          telaCadastrarMembro(cod);
+        };
+      }).catch(erro);
+  }
+  document.getElementById('btn-conferir').onclick = conferir;
+  if (codigo) conferir();
+}
+function telaCadastrarMembro(codigoConvite) {
+  tela(
+    '<h1>Meu cadastro</h1>' +
+    campo('nome', 'Nome completo') +
+    campo('telefone', 'Telefone com DDD', 'tel') +
+    campo('email', 'E-mail', 'email', '', 'autocomplete="email"') +
+    campo('nascimento', 'Nascimento', 'date') +
+    camposEndereco('end', {}) +
+    escolha('atividade', 'Atividade', ATIVIDADES, 'louvor') +
+    campo('cpf', 'CPF', 'tel', '', 'inputmode="numeric"') +
+    campo('rg', 'RG') +
+    campoSenha('senha', 'Senha') +
+    campoSenha('confirma-senha', 'Confirmar senha') +
+    '<button type="button" class="botao-verde" id="btn-cadastrar">' +
+    'Cadastrar</button>' + botaoVoltar()
+  );
+  ligarVoltar(function () { telaSouMembro(codigoConvite); });
+  document.getElementById('btn-cadastrar').onclick = function () {
+    if (valor('senha') !== valor('confirma-senha')) {
+      aviso('As senhas não conferem.');
+      return;
+    }
+    var dados = {
+      codigo_convite: codigoConvite,
+      nome: valor('nome'), telefone: valor('telefone'),
+      email: valor('email'), nascimento: valor('nascimento'),
+      atividade: valor('atividade'),
+      cpf: valor('cpf'), rg: valor('rg'), senha: valor('senha')
+    };
+    Object.assign(dados, lerEndereco('end'));
+    ocupado(this, api('cadastrar_membro', dados))
+      .then(entrarComSessao).catch(erro);
+  };
+}
+
+/* ---------- cadastro da igreja ---------- */
+function telaCadastrarIgreja() {
+  tela(
+    '<h1>Cadastrar igreja</h1>' +
+    '<h2>Igreja</h2>' +
+    campo('ig-nome', 'Nome da igreja') +
+    campo('ig-telefone', 'Telefone', 'tel') +
+    campo('ig-email', 'E-mail', 'email') +
+    camposEndereco('ig', {}) +
+    campo('ig-cnpj', 'CNPJ') +
+    campo('ig-chave-pix', 'Chave Pix') +
+    campo('codigo-matriz', 'Código da matriz (só filial)') +
+    '<h2>Pastor responsável</h2>' +
+    campo('pa-nome', 'Nome completo') +
+    campo('pa-telefone', 'Telefone com DDD', 'tel') +
+    campo('pa-email', 'E-mail', 'email', '', 'autocomplete="email"') +
+    campo('pa-nascimento', 'Nascimento', 'date') +
+    camposEndereco('pa', {}) +
+    escolha('pa-funcao', 'Função eclesiástica',
+      [['pastor', 'Pastor'], ['pastora', 'Pastora']], 'pastor') +
+    escolha('pa-atividade', 'Atividade', ATIVIDADES, 'louvor') +
+    campo('pa-cpf', 'CPF', 'tel', '', 'inputmode="numeric"') +
+    campo('pa-rg', 'RG') +
+    campoSenha('pa-senha', 'Senha') +
+    campoSenha('pa-confirma', 'Confirmar senha') +
+    '<button type="button" id="btn-codigo">Receber código por e-mail</button>' +
+    campo('codigo', 'Código de 6 números', 'tel', '',
+      'inputmode="numeric" maxlength="6"') +
+    '<button type="button" class="botao-verde" id="btn-cadastrar">' +
+    'Cadastrar igreja</button>' + botaoVoltar()
+  );
+  ligarVoltar(telaInicial);
+  document.getElementById('btn-codigo').onclick = function () {
+    ocupado(this, api('pedir_codigo', {
+      destino: valor('pa-email'), canal: 'email', finalidade: 'cadastro'
+    })).then(function (j) { aviso(j.mensagem || 'Código enviado.'); })
+      .catch(erro);
+  };
+  document.getElementById('btn-cadastrar').onclick = function () {
+    if (valor('pa-senha') !== valor('pa-confirma')) {
+      aviso('As senhas não conferem.');
+      return;
+    }
+    var igreja = {
+      nome: valor('ig-nome'), telefone: valor('ig-telefone'),
+      email: valor('ig-email'), cnpj: valor('ig-cnpj'),
+      chave_pix: valor('ig-chave-pix')
+    };
+    Object.assign(igreja, lerEndereco('ig'));
+    var pastor = {
+      nome: valor('pa-nome'), telefone: valor('pa-telefone'),
+      email: valor('pa-email'), nascimento: valor('pa-nascimento'),
+      funcao: valor('pa-funcao'), atividade: valor('pa-atividade'),
+      cpf: valor('pa-cpf'), rg: valor('pa-rg'), senha: valor('pa-senha')
+    };
+    Object.assign(pastor, lerEndereco('pa'));
+    ocupado(this, api('cadastrar_igreja', {
+      igreja: igreja, pastor: pastor,
+      codigo_matriz: valor('codigo-matriz'),
+      destino_autenticacao: valor('pa-email'),
+      codigo_autenticacao: valor('codigo')
+    })).then(entrarComSessao).catch(erro);
+  };
+}
+
+/* ---------- painel ---------- */
+function avisosVistos() {
+  try {
+    return JSON.parse(localStorage.getItem(
+      'gc_avisos_vistos_' + (estado.usuario && estado.usuario.id)) || '[]');
+  } catch (e) { return []; }
+}
+function marcarAvisosVistos(ids) {
+  var vistos = avisosVistos();
+  ids.forEach(function (id) {
+    if (vistos.indexOf(id) < 0) vistos.push(id);
+  });
+  localStorage.setItem(
+    'gc_avisos_vistos_' + (estado.usuario && estado.usuario.id),
+    JSON.stringify(vistos.slice(-200)));
+}
+function redesHtml() {
+  var ig = estado.igreja || {};
+  var redes = [
+    ['Facebook', ig.rede_facebook], ['Instagram', ig.rede_instagram],
+    ['YouTube', ig.rede_youtube], ['TikTok', ig.rede_tiktok],
+    ['WhatsApp', ig.rede_whatsapp ?
+      'https://wa.me/' + String(ig.rede_whatsapp).replace(/[^0-9]/g, '') : '']
+  ].filter(function (r) { return r[1]; });
+  if (!redes.length) return '';
+  return '<div class="redes">' + redes.map(function (r) {
+    return '<a href="' + esc(r[1]) + '" target="_blank" rel="noopener">' +
+      esc(r[0]) + '</a>';
+  }).join('') + '</div>';
+}
+function telaPainel() {
+  var u = estado.usuario || {};
+  var ig = estado.igreja || {};
+  tela(
+    '<div class="topo-painel">' +
+    (ig.logo_url ?
+      '<img class="logo-igreja" src="' + esc(ig.logo_url) + '" alt="">' : '') +
+    '<h1>' + esc(ig.nome || 'Gestor Church') + '</h1>' +
+    '<button type="button" class="sininho" id="btn-sininho" ' +
+    'aria-label="Avisos">🔔<span class="contador" id="contador-avisos" ' +
+    'hidden></span></button></div>' +
+    '<p>' + (u.foto_url ?
+      '<img class="foto-perfil" src="' + esc(u.foto_url) + '" alt="">' : '') +
+    '<span class="nome-usuario"><b>' + esc(u.nome || '') + '</b>' +
+    esc(rotuloDe(FUNCOES, u.funcao)) + '</span></p>' +
+    '<div class="linha-botoes">' +
+    '<button type="button" class="botao-verde" id="btn-dizimo">Dízimo</button>' +
+    '<button type="button" id="btn-oferta">Oferta</button></div>' +
+    (ehGestor() ?
+      '<button type="button" class="botao-claro" id="btn-convidar">' +
+      'Convidar membros</button>' : '') +
+    '<button type="button" class="botao-claro" id="btn-historico">' +
+    'Histórico do dízimo</button>' +
+    '<button type="button" class="botao-claro" id="btn-meus-dados">' +
+    'Meus dados</button>' +
+    '<button type="button" class="botao-claro" id="btn-aniversariantes">' +
+    'Aniversariantes do mês</button>' +
+    '<button type="button" class="botao-claro" id="btn-celulas">' +
+    'Células</button>' +
+    (ehGestor() ?
+      '<button type="button" class="botao-claro" id="btn-avisos">' +
+      'Avisos e atividades</button>' +
+      '<button type="button" class="botao-claro" id="btn-financas">' +
+      'Fluxo de caixa</button>' : '') +
+    (ehAdmin() ?
+      '<button type="button" class="botao-claro" id="btn-membros">' +
+      'Membros</button>' +
+      '<button type="button" class="botao-claro" id="btn-dados-igreja">' +
+      'Dados da igreja</button>' : '') +
+    redesHtml() +
+    '<button type="button" class="botao-claro" id="btn-sair">Sair</button>' +
+    '<div class="canto-inferior">' +
+    '<button type="button" class="botao-claro" id="btn-visao">' +
+    'Nossa Visão e Missão</button><br>' +
+    '<button type="button" class="botao-claro" id="btn-historia">' +
+    'Nossa História</button></div>'
+  );
+  var ligar = function (id, fn) {
+    var el = document.getElementById(id);
+    if (el) el.onclick = fn;
+  };
+  ligar('btn-sininho', telaAvisos);
+  ligar('btn-dizimo', function () { telaDizimoOferta('dizimo'); });
+  ligar('btn-oferta', function () { telaDizimoOferta('oferta'); });
+  ligar('btn-convidar', telaConvidar);
+  ligar('btn-historico', telaHistorico);
+  ligar('btn-meus-dados', telaMeusDados);
+  ligar('btn-aniversariantes', telaAniversariantes);
+  ligar('btn-celulas', telaCelulas);
+  ligar('btn-avisos', telaPostarAviso);
+  ligar('btn-financas', telaFluxoCaixa);
+  ligar('btn-membros', telaMembros);
+  ligar('btn-dados-igreja', telaDadosIgreja);
+  ligar('btn-visao', telaVisaoMissao);
+  ligar('btn-historia', telaHistoria);
+  ligar('btn-sair', function () {
+    estado.token = '';
+    estado.usuario = null;
+    estado.igreja = null;
+    guardarSessao();
+    telaInicial();
+  });
+  atualizarPainel();
+}
+function atualizarPainel() {
+  api('meu_perfil', {}).then(function (j) {
+    var mudou = JSON.stringify(j.igreja) !== JSON.stringify(estado.igreja) ||
+      JSON.stringify(j.usuario) !== JSON.stringify(estado.usuario);
+    estado.usuario = j.usuario;
+    estado.igreja = j.igreja;
+    guardarSessao();
+    if (mudou && document.getElementById('btn-sininho')) telaPainel();
+  }).catch(function () {});
+  api('listar_avisos', {}).then(function (j) {
+    var vistos = avisosVistos();
+    var novos = (j.avisos || []).filter(function (a) {
+      return vistos.indexOf(a.id) < 0;
+    });
+    var contador = document.getElementById('contador-avisos');
+    if (contador && novos.length) {
+      contador.textContent = novos.length;
+      contador.hidden = false;
+    }
+    if (novos.length && !ehGestor()) mostrarAvisoFlutuante(novos[0]);
+  }).catch(function () {});
+}
+function mostrarAvisoFlutuante(avisoNovo) {
+  var fundo = document.createElement('div');
+  fundo.className = 'flutuante-fundo';
+  fundo.innerHTML =
+    '<div class="flutuante"><h2>Aviso</h2>' +
+    (avisoNovo.texto ? '<p>' + esc(avisoNovo.texto) + '</p>' : '') +
+    (avisoNovo.imagem ?
+      '<img class="imagem-aviso" src="' + esc(avisoNovo.imagem) + '" alt="">' :
+      '') +
+    '<button type="button" id="btn-fechar-flutuante">Fechar</button></div>';
+  document.body.appendChild(fundo);
+  fundo.querySelector('#btn-fechar-flutuante').onclick = function () {
+    marcarAvisosVistos([avisoNovo.id]);
+    document.body.removeChild(fundo);
+    telaPainel();
+  };
+}
+
+/* ---------- dízimo / oferta ---------- */
+function telaDizimoOferta(tipo) {
+  var dizimo = tipo === 'dizimo';
+  var qrPadrao = usarQrPixPadrao();
+  tela(
+    '<h1>' + (dizimo ? 'Dízimo' : 'Oferta') + '</h1>' +
+    (qrPadrao ?
+      '<div id="area-qr-padrao"><p><b>Pague no Pix da igreja:</b></p>' +
+      '<div class="qr" id="qr-padrao"></div>' +
+      '<p class="cinza">Confira o beneficiário no banco e digite o valor ' +
+      'do ' + (dizimo ? 'dízimo' : 'oferta') + ' ao pagar.</p>' +
+      '<button type="button" id="btn-copiar-padrao">Copiar código Pix</button>' +
+      '</div>' : '') +
+    campo('valor', 'Valor (R$)', 'text', '',
+      'inputmode="decimal" placeholder="0,00"') +
+    escolha('forma', 'Forma', FORMAS, 'pix') +
+    '<button type="button" class="' + (dizimo ? 'botao-verde' : '') +
+    '" id="btn-lancar">' + (dizimo ? 'Dizimar' : 'Ofertar') + '</button>' +
+    '<div id="resultado"></div>' + botaoVoltar()
+  );
+  ligarVoltar(telaPainel);
+  if (qrPadrao) {
+    mostrarQr(document.getElementById('qr-padrao'), PIX_QR_PADRAO);
+    document.getElementById('btn-copiar-padrao').onclick = function () {
+      copiar(PIX_QR_PADRAO, 'Código Pix copiado.');
+    };
+    document.getElementById('forma').onchange = function () {
+      document.getElementById('area-qr-padrao').style.display =
+        this.value === 'pix' ? '' : 'none';
+    };
+  }
+  document.getElementById('btn-lancar').onclick = function () {
+    var valorPix = parseFloat(valor('valor').replace(/\./g, '')
+      .replace(',', '.'));
+    if (!valorPix || valorPix <= 0) { aviso('Informe o valor.'); return; }
+    var forma = valor('forma');
+    ocupado(this, api('lancar', {
+      tipo: tipo, valor: valorPix, forma: forma, data: hojeISO()
+    })).then(function (j) {
+      var area = document.getElementById('resultado');
+      var html = '<p><b>' + (dizimo ? 'Dízimo' : 'Oferta') + ' de ' +
+        moeda(valorPix) + ' registrado. Deus abençoe!</b></p>';
+      if (forma === 'pix' && qrPadrao) {
+        html += '<p>Use o QR Code acima ou o botão Copiar código Pix ' +
+          'para pagar no banco.</p>';
+      } else if (forma === 'pix') {
+        var chave = estado.igreja && estado.igreja.chave_pix;
+        if (!chave) {
+          html += '<p>A igreja ainda não cadastrou a chave Pix.</p>';
+        } else {
+          html += '<p><b>Pague no Pix da igreja:</b></p>' +
+            '<div class="qr" id="qr-gerado"></div>' +
+            '<button type="button" id="btn-copiar-gerado">' +
+            'Copiar código Pix</button>';
+        }
+      }
+      if (dizimo && j.numero_aviso_pix) {
+        html += '<button type="button" class="botao-verde" ' +
+          'id="btn-avisar-whats">Avisar pelo WhatsApp</button>';
+      }
+      area.innerHTML = html;
+      if (forma === 'pix' && !qrPadrao &&
+          estado.igreja && estado.igreja.chave_pix) {
+        var copia = pixCopiaECola(estado.igreja.chave_pix, valorPix,
+          estado.igreja.nome, dizimo ? 'Dízimo' : 'Oferta');
+        mostrarQr(document.getElementById('qr-gerado'), copia);
+        document.getElementById('btn-copiar-gerado').onclick = function () {
+          copiar(copia, 'Código Pix copiado.');
+        };
+      }
+      var btnWhats = document.getElementById('btn-avisar-whats');
+      if (btnWhats) {
+        btnWhats.onclick = function () {
+          var msg = 'Olá! Sou ' + estado.usuario.nome +
+            ' e acabei de dizimar ' + moeda(valorPix) + ' via Pix.';
+          window.open('https://wa.me/' +
+            String(j.numero_aviso_pix).replace(/[^0-9]/g, '') +
+            '?text=' + encodeURIComponent(msg), '_blank');
+        };
+      }
+    }).catch(erro);
+  };
+}
+function telaHistorico() {
+  tela('<h1>Histórico do dízimo</h1><div id="lista"></div>' + botaoVoltar());
+  ligarVoltar(telaPainel);
+  api('historico_dizimo', {}).then(function (j) {
+    var lista = document.getElementById('lista');
+    if (!lista) return;
+    if (!j.historico || !j.historico.length) {
+      lista.innerHTML = '<p class="cinza">Nenhum dízimo registrado ainda.</p>';
+      return;
+    }
+    lista.innerHTML = j.historico.map(function (l) {
+      return '<div class="item-lista">' + dataBR(l.data) + ' — <b>' +
+        moeda(l.valor) + '</b> (' + esc(rotuloDe(FORMAS, l.forma)) + ')</div>';
+    }).join('');
+  }).catch(erro);
+}
+
+/* ---------- meus dados e carteirinha ---------- */
+function telaMeusDados() {
+  var u = estado.usuario || {};
+  tela(
+    '<h1>Meus dados</h1>' +
+    (u.foto_url ?
+      '<img class="foto-grande" src="' + esc(u.foto_url) + '" alt="">' : '') +
+    '<label for="foto">Foto</label>' +
+    '<input id="foto" type="file" accept="image/*">' +
+    '<button type="button" class="botao-claro" id="btn-carteirinha">' +
+    'Minha carteirinha</button>' +
+    campo('nome', 'Nome completo', 'text', u.nome) +
+    campo('telefone', 'Telefone com DDD', 'tel', u.telefone) +
+    campo('email', 'E-mail', 'email', u.email) +
+    campo('nascimento', 'Nascimento', 'date',
+      String(u.nascimento || '').slice(0, 10)) +
+    camposEndereco('end', u) +
+    (ehAdmin() ?
+      escolha('funcao', 'Função eclesiástica', FUNCOES, u.funcao) : '') +
+    escolha('atividade', 'Atividade', ATIVIDADES, u.atividade) +
+    campo('cpf', 'CPF', 'tel', u.cpf, 'inputmode="numeric"') +
+    campo('rg', 'RG', 'text', u.rg) +
+    '<button type="button" class="botao-verde" id="btn-salvar">' +
+    'Salvar dados</button>' + botaoVoltar()
+  );
+  ligarVoltar(telaPainel);
+  document.getElementById('btn-carteirinha').onclick = telaCarteirinha;
+  document.getElementById('foto').onchange = function () {
+    var arquivo = this.files && this.files[0];
+    if (!arquivo) return;
+    reduzirImagem(arquivo, 384).then(function (dataUrl) {
+      return api('salvar_foto', {
+        foto_base64: dataUrl.split(',')[1]
+      });
+    }).then(function (j) {
+      estado.usuario = j.usuario;
+      guardarSessao();
+      aviso('Foto salva.');
+      telaMeusDados();
+    }).catch(erro);
+  };
+  document.getElementById('btn-salvar').onclick = function () {
+    var dados = {
+      nome: valor('nome'), telefone: valor('telefone'),
+      email: valor('email'), nascimento: valor('nascimento'),
+      atividade: valor('atividade'),
+      cpf: valor('cpf'), rg: valor('rg')
+    };
+    if (ehAdmin()) dados.funcao = valor('funcao');
+    Object.assign(dados, lerEndereco('end'));
+    ocupado(this, api('salvar_meus_dados', dados)).then(function (j) {
+      estado.usuario = j.usuario;
+      guardarSessao();
+      aviso('Dados salvos.');
+      telaPainel();
+    }).catch(erro);
+  };
+}
+function telaCarteirinha() {
+  tela('<h1>Minha carteirinha</h1><div id="area"></div>' + botaoVoltar());
+  ligarVoltar(telaMeusDados);
+  api('minha_carteirinha', {}).then(function (j) {
+    var c = j.carteirinha;
+    var m = c.membro || {};
+    var ig = c.igreja || {};
+    document.getElementById('area').innerHTML =
+      '<div class="carteirinha">' +
+      (ig.logo_url ?
+        '<img class="logo-igreja" src="' + esc(ig.logo_url) + '" alt="">' : '') +
+      '<h2>' + esc(ig.nome || '') + '</h2>' +
+      (ig.cnpj ? '<p>CNPJ ' + esc(ig.cnpj) + '</p>' : '') +
+      '<p>' + (m.foto_url ?
+        '<img class="foto-perfil" src="' + esc(m.foto_url) + '" alt="">' : '') +
+      '<span class="nome-usuario"><b>' + esc(m.nome || '') + '</b>' +
+      'Função: ' + esc(rotuloDe(FUNCOES, m.funcao)) + '</span></p>' +
+      '<p>Validade: ' + dataBR(c.validade) +
+      (c.valida ? ' (válida)' : ' (vencida)') + '</p>' +
+      '<p>' + esc(c.frase || '') + '</p>' +
+      '<p>Assinatura: ' + esc(c.pastor_presidente || '') + '</p>' +
+      '<div class="qr" id="qr-carteirinha"></div>' +
+      '<p class="centro">' + esc(c.codigo) + '</p></div>' +
+      '<button type="button" id="btn-compartilhar">Compartilhar</button>';
+    mostrarQr(document.getElementById('qr-carteirinha'), c.codigo);
+    document.getElementById('btn-compartilhar').onclick = function () {
+      compartilhar('Carteirinha digital - ' + (ig.nome || '') + '\n' +
+        (m.nome || '') + '\nValidade: ' + dataBR(c.validade) +
+        '\nCódigo: ' + c.codigo);
+    };
+  }).catch(function (e) {
+    document.getElementById('area').innerHTML =
+      '<p>' + esc(e.message) + '</p>' +
+      (ehAdmin() ?
+        '<button type="button" class="botao-verde" id="btn-emitir">' +
+        'Emitir minha carteirinha</button>' : '');
+    var btn = document.getElementById('btn-emitir');
+    if (btn) {
+      btn.onclick = function () {
+        ocupado(btn, api('emitir_carteirinha', {})).then(function () {
+          aviso('Carteirinha emitida por 12 meses.');
+          telaCarteirinha();
+        }).catch(erro);
+      };
+    }
+  });
+}
+
+/* ---------- aniversariantes ---------- */
+function telaAniversariantes() {
+  var meses = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho',
+    'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'];
+  var opcoes = meses.map(function (m, i) { return [String(i + 1), m]; });
+  tela(
+    '<h1>Aniversariantes do mês</h1>' +
+    escolha('mes', 'Mês', opcoes, String(new Date().getMonth() + 1)) +
+    '<div id="lista"></div>' + botaoVoltar()
+  );
+  ligarVoltar(telaPainel);
+  function carregar() {
+    api('aniversariantes', { mes: Number(valor('mes')) })
+      .then(function (j) {
+        var lista = document.getElementById('lista');
+        if (!lista) return;
+        if (!j.aniversariantes || !j.aniversariantes.length) {
+          lista.innerHTML =
+            '<p class="cinza">Nenhum aniversariante neste mês.</p>';
+          return;
+        }
+        lista.innerHTML = j.aniversariantes.map(function (a) {
+          return '<div class="item-lista">🎂 ' + dataBR(a.nascimento) +
+            ' — <b>' + esc(a.nome) + '</b></div>';
+        }).join('');
+      }).catch(erro);
+  }
+  document.getElementById('mes').onchange = carregar;
+  carregar();
+}
+
+/* ---------- avisos (sininho) ---------- */
+function telaAvisos() {
+  tela('<h1>Avisos</h1><div id="lista"></div>' + botaoVoltar());
+  ligarVoltar(telaPainel);
+  api('listar_avisos', {}).then(function (j) {
+    var lista = document.getElementById('lista');
+    if (!lista) return;
+    var avisos = j.avisos || [];
+    marcarAvisosVistos(avisos.map(function (a) { return a.id; }));
+    if (!avisos.length) {
+      lista.innerHTML = '<p class="cinza">Nenhum aviso ainda.</p>';
+      return;
+    }
+    lista.innerHTML = avisos.map(function (a) {
+      return '<div class="item-lista">' +
+        (a.texto ? '<p>' + esc(a.texto) + '</p>' : '') +
+        (a.imagem ?
+          '<img class="imagem-aviso" src="' + esc(a.imagem) + '" alt="">' :
+          '') +
+        '<p class="cinza">Por ' + esc(a.autor || '') + ' • ' +
+        dataBR(a.criado_em) + '</p></div>';
+    }).join('');
+  }).catch(erro);
+}
+function telaPostarAviso() {
+  tela(
+    '<h1>Avisos e atividades</h1>' +
+    '<label for="texto-aviso">Escreva o aviso</label>' +
+    '<textarea id="texto-aviso"></textarea>' +
+    '<label for="imagem-aviso">Imagem</label>' +
+    '<input id="imagem-aviso" type="file" accept="image/*">' +
+    '<div id="previa-aviso"></div>' +
+    '<button type="button" class="botao-verde" id="btn-postar">Postar</button>' +
+    botaoVoltar()
+  );
+  ligarVoltar(telaPainel);
+  var imagemBase64 = '';
+  document.getElementById('imagem-aviso').onchange = function () {
+    var arquivo = this.files && this.files[0];
+    if (!arquivo) return;
+    reduzirImagem(arquivo, 900).then(function (dataUrl) {
+      imagemBase64 = dataUrl.split(',')[1];
+      document.getElementById('previa-aviso').innerHTML =
+        '<img class="imagem-aviso" src="' + dataUrl + '" alt="">' +
+        '<button type="button" class="botao-claro botao-pequeno" ' +
+        'id="btn-retirar-imagem">Retirar imagem</button>';
+      document.getElementById('btn-retirar-imagem').onclick = function () {
+        imagemBase64 = '';
+        document.getElementById('previa-aviso').innerHTML = '';
+        document.getElementById('imagem-aviso').value = '';
+      };
+    }).catch(erro);
+  };
+  document.getElementById('btn-postar').onclick = function () {
+    var texto = valor('texto-aviso');
+    if (!texto && !imagemBase64) {
+      aviso('Escreva o aviso ou adicione uma imagem.');
+      return;
+    }
+    ocupado(this, api('postar_aviso', {
+      texto: texto, imagem_base64: imagemBase64
+    })).then(function () {
+      aviso('Aviso postado.');
+      telaPainel();
+    }).catch(erro);
+  };
+}
+
+/* ---------- textos: visão/missão e história ---------- */
+function telaTexto(titulo, chaves, podeEditar) {
+  tela('<h1>' + esc(titulo) + '</h1><div id="area"></div>' + botaoVoltar());
+  ligarVoltar(telaPainel);
+  api('ler_textos', {}).then(function (j) {
+    var area = document.getElementById('area');
+    if (!area) return;
+    var textos = j.textos || {};
+    area.innerHTML = chaves.map(function (c) {
+      if (podeEditar) {
+        return '<label for="texto-' + c[0] + '">' + esc(c[1]) + '</label>' +
+          '<textarea id="texto-' + c[0] + '">' +
+          esc(textos[c[0]] || '') + '</textarea>';
+      }
+      return '<h2>' + esc(c[1]) + '</h2><p>' +
+        esc(textos[c[0]] || '') + '</p>';
+    }).join('') +
+      (podeEditar ?
+        '<button type="button" class="botao-verde" id="btn-salvar-texto">' +
+        'Salvar</button>' : '') +
+      '<div class="linha-botoes">' +
+      '<button type="button" id="btn-ouvir">▶ Ouvir</button>' +
+      '<button type="button" class="botao-claro" id="btn-parar">' +
+      '■ Parar</button></div>';
+    document.getElementById('btn-ouvir').onclick = function () {
+      var texto = chaves.map(function (c) {
+        var el = document.getElementById('texto-' + c[0]);
+        return c[1] + '. ' + (el ? el.value : (textos[c[0]] || ''));
+      }).join('. ');
+      ouvir(texto);
+    };
+    document.getElementById('btn-parar').onclick = pararOuvir;
+    var btnSalvar = document.getElementById('btn-salvar-texto');
+    if (btnSalvar) {
+      btnSalvar.onclick = function () {
+        var envios = chaves.map(function (c) {
+          return api('salvar_texto', {
+            chave: c[0], texto: valor('texto-' + c[0])
+          });
+        });
+        ocupado(btnSalvar, Promise.all(envios)).then(function () {
+          aviso('Salvo.');
+          telaPainel();
+        }).catch(erro);
+      };
+    }
+  }).catch(erro);
+}
+function telaVisaoMissao() {
+  telaTexto('Nossa Visão e Missão',
+    [['visao', 'Visão'], ['missao', 'Missão']], ehGestor());
+}
+function telaHistoria() {
+  telaTexto('Nossa História', [['historia', 'Nossa História']], ehAdmin());
+}
+
+/* ---------- convidar membros ---------- */
+function telaConvidar() {
+  var codigo = (estado.igreja && estado.igreja.codigo_convite) || '';
+  var link = URL_SERVIDOR + '?convite=' + encodeURIComponent(codigo);
+  tela(
+    '<h1>Convidar membros</h1>' +
+    '<div class="cartao"><p class="centro"><b>' + esc(codigo) +
+    '</b></p></div>' +
+    '<button type="button" class="botao-verde" id="btn-compartilhar">' +
+    'Compartilhar convite</button>' +
+    '<button type="button" id="btn-copiar-link">Copiar link</button>' +
+    '<button type="button" class="botao-claro" id="btn-copiar-codigo">' +
+    'Copiar código</button>' + botaoVoltar()
+  );
+  ligarVoltar(telaPainel);
+  document.getElementById('btn-compartilhar').onclick = function () {
+    compartilhar('Você foi convidado para o aplicativo Gestor Church da ' +
+      ((estado.igreja && estado.igreja.nome) || 'nossa igreja') +
+      '. Acesse: ' + link);
+  };
+  document.getElementById('btn-copiar-link').onclick = function () {
+    copiar(link, 'Link copiado.');
+  };
+  document.getElementById('btn-copiar-codigo').onclick = function () {
+    copiar(codigo, 'Código copiado.');
+  };
+}
+
+/* ---------- células ---------- */
+function telaCelulas() {
+  if (ehGestor()) {
+    tela(
+      '<h1>Células</h1>' +
+      '<button type="button" id="btn-cadastrar">Cadastrar</button>' +
+      '<button type="button" class="botao-claro" id="btn-cadastradas">' +
+      'Células cadastradas</button>' +
+      '<button type="button" class="botao-claro" id="btn-mensagem">' +
+      'Mensagem</button>' + botaoVoltar()
+    );
+    ligarVoltar(telaPainel);
+    document.getElementById('btn-cadastrar').onclick = function () {
+      telaFormularioCelula(null);
+    };
+    document.getElementById('btn-cadastradas').onclick = telaListaCelulas;
+    document.getElementById('btn-mensagem').onclick = telaEscolherCelulaMensagem;
+  } else {
+    telaListaCelulas();
+  }
+}
+function buscarCelulas() {
+  return api('listar_celulas', {}).then(function (j) {
+    return j.celulas || [];
+  });
+}
+function telaListaCelulas() {
+  tela('<h1>Células</h1><div id="lista"></div>' + botaoVoltar());
+  ligarVoltar(ehGestor() ? telaCelulas : telaPainel);
+  buscarCelulas().then(function (celulas) {
+    var lista = document.getElementById('lista');
+    if (!lista) return;
+    if (!celulas.length) {
+      lista.innerHTML = '<p class="cinza">Nenhuma célula cadastrada.</p>';
+      return;
+    }
+    lista.innerHTML = '';
+    celulas.forEach(function (c) {
+      var div = document.createElement('div');
+      div.className = 'item-lista';
+      div.innerHTML =
+        '<b>' + esc(c.nome) + '</b><br>' +
+        'Líder: ' + esc(c.lider || '') +
+        (c.vice_lider ? '<br>Vice-líder: ' + esc(c.vice_lider) : '') +
+        (c.hospedeiro ? '<br>Hospedeiro: ' + esc(c.hospedeiro) : '') +
+        (c.endereco ? '<br>' + esc(c.endereco) : '') +
+        '<br>' + esc(c.dia || '') +
+        (c.horario ? ' às ' + esc(c.horario) : '');
+      if (c.pode_ver_mensagem && !ehGestor()) {
+        var btnPalavra = document.createElement('button');
+        btnPalavra.type = 'button';
+        btnPalavra.className = 'botao-pequeno';
+        btnPalavra.textContent = 'Palavra de ministração';
+        btnPalavra.onclick = function () { telaPalavraCelula(c); };
+        div.appendChild(document.createElement('br'));
+        div.appendChild(btnPalavra);
+      }
+      if (c.pode_editar) {
+        var btnEditar = document.createElement('button');
+        btnEditar.type = 'button';
+        btnEditar.className = 'botao-claro botao-pequeno';
+        btnEditar.textContent = 'Editar';
+        btnEditar.onclick = function () { telaFormularioCelula(c); };
+        div.appendChild(document.createElement('br'));
+        div.appendChild(btnEditar);
+      }
+      lista.appendChild(div);
+    });
+  }).catch(erro);
+}
+function telaFormularioCelula(c) {
+  var editando = !!c;
+  c = c || {};
+  tela(
+    '<h1>' + (editando ? 'Editar célula' : 'Cadastrar célula') + '</h1>' +
+    campo('nome', 'Nome da célula', 'text', c.nome) +
+    campo('lider', 'Líder', 'text', c.lider) +
+    campo('vice-lider', 'Vice-líder', 'text', c.vice_lider) +
+    campo('hospedeiro', 'Hospedeiro', 'text', c.hospedeiro) +
+    camposEndereco('end', c) +
+    escolha('dia', 'Dia', [
+      ['Segunda-feira', 'Segunda-feira'], ['Terça-feira', 'Terça-feira'],
+      ['Quarta-feira', 'Quarta-feira'], ['Quinta-feira', 'Quinta-feira'],
+      ['Sexta-feira', 'Sexta-feira'], ['Sábado', 'Sábado'],
+      ['Domingo', 'Domingo']
+    ], c.dia || 'Quarta-feira') +
+    campo('horario', 'Horário', 'time',
+      String(c.horario || '').replace('h', ':').slice(0, 5)) +
+    escolha('status', 'Status', [
+      ['ativa', 'Ativa'], ['pausada', 'Pausada'], ['encerrada', 'Encerrada']
+    ], c.status || 'ativa') +
+    '<button type="button" class="botao-verde" id="btn-salvar">Salvar</button>' +
+    botaoVoltar()
+  );
+  ligarVoltar(telaListaCelulas);
+  document.getElementById('btn-salvar').onclick = function () {
+    var dados = {
+      nome: valor('nome'), lider: valor('lider'),
+      vice_lider: valor('vice-lider'), hospedeiro: valor('hospedeiro'),
+      dia: valor('dia'),
+      horario: valor('horario').replace(':', 'h'),
+      status: valor('status')
+    };
+    Object.assign(dados, lerEndereco('end'));
+    if (editando) dados.celula_id = c.id;
+    ocupado(this, api(editando ? 'atualizar_celula' : 'cadastrar_celula',
+      dados)).then(function () {
+      aviso('Célula salva.');
+      telaListaCelulas();
+    }).catch(erro);
+  };
+}
+function telaEscolherCelulaMensagem() {
+  tela('<h1>Mensagem</h1><div id="lista"></div>' + botaoVoltar());
+  ligarVoltar(telaCelulas);
+  buscarCelulas().then(function (celulas) {
+    var lista = document.getElementById('lista');
+    if (!lista) return;
+    if (!celulas.length) {
+      lista.innerHTML = '<p class="cinza">Nenhuma célula cadastrada.</p>';
+      return;
+    }
+    lista.innerHTML = '';
+    celulas.forEach(function (c) {
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'botao-claro';
+      btn.textContent = c.nome;
+      btn.onclick = function () { telaPostarPalavra(c); };
+      lista.appendChild(btn);
+    });
+  }).catch(erro);
+}
+function mensagensHtml(mensagens) {
+  if (!mensagens || !mensagens.length)
+    return '<p class="cinza">Nenhuma palavra postada ainda.</p>';
+  var atual = mensagens[0];
+  var html = '<div class="cartao">' +
+    (atual.texto ? '<p>' + esc(atual.texto) + '</p>' : '') +
+    (atual.pdf_url ?
+      '<p><a href="' + esc(atual.pdf_url) +
+      '" target="_blank" rel="noopener">Abrir PDF: ' +
+      esc(atual.pdf_nome || 'palavra.pdf') + '</a></p>' : '') +
+    '<p class="cinza">' + dataBR(atual.criado_em) + '</p></div>';
+  if (mensagens.length > 1) {
+    html += '<h2>Histórico</h2>' + mensagens.slice(1).map(function (m) {
+      return '<div class="item-lista">' +
+        (m.texto ? '<p>' + esc(m.texto) + '</p>' : '') +
+        (m.pdf_url ?
+          '<p><a href="' + esc(m.pdf_url) +
+          '" target="_blank" rel="noopener">Abrir PDF: ' +
+          esc(m.pdf_nome || 'palavra.pdf') + '</a></p>' : '') +
+        '<p class="cinza">' + dataBR(m.criado_em) + '</p></div>';
+    }).join('');
+  }
+  return html;
+}
+function telaPalavraCelula(c) {
+  tela('<h1>Palavra de ministração</h1><div id="area"></div>' +
+    botaoVoltar());
+  ligarVoltar(telaListaCelulas);
+  api('ler_mensagem_celula', { celula_id: c.id }).then(function (j) {
+    var area = document.getElementById('area');
+    if (area) area.innerHTML = mensagensHtml(j.mensagens);
+  }).catch(erro);
+}
+function telaPostarPalavra(c) {
+  tela(
+    '<h1>Mensagem</h1><p><b>' + esc(c.nome) + '</b></p>' +
+    '<div id="atual"></div>' +
+    '<label for="texto-palavra">Palavra de ministração</label>' +
+    '<textarea id="texto-palavra"></textarea>' +
+    '<label for="pdf-palavra">PDF</label>' +
+    '<input id="pdf-palavra" type="file" accept="application/pdf">' +
+    '<button type="button" class="botao-verde" id="btn-postar">Postar</button>' +
+    botaoVoltar()
+  );
+  ligarVoltar(telaEscolherCelulaMensagem);
+  api('ler_mensagem_celula', { celula_id: c.id }).then(function (j) {
+    var area = document.getElementById('atual');
+    if (area) area.innerHTML = mensagensHtml(j.mensagens);
+    if (j.mensagens && j.mensagens[0] && j.mensagens[0].texto) {
+      var campoTexto = document.getElementById('texto-palavra');
+      if (campoTexto) campoTexto.value = j.mensagens[0].texto;
+    }
+  }).catch(function () {});
+  document.getElementById('btn-postar').onclick = function () {
+    var botao = this;
+    var arquivo = document.getElementById('pdf-palavra').files[0];
+    var texto = valor('texto-palavra');
+    if (!texto && !arquivo) {
+      aviso('Escreva a palavra ou envie o PDF.');
+      return;
+    }
+    function enviar(pdfBase64, pdfNome) {
+      ocupado(botao, api('postar_mensagem_celula', {
+        celula_id: c.id, texto: texto,
+        pdf_base64: pdfBase64 || '', pdf_nome: pdfNome || ''
+      })).then(function () {
+        aviso('Palavra postada.');
+        telaCelulas();
+      }).catch(erro);
+    }
+    if (!arquivo) { enviar('', ''); return; }
+    if (arquivo.size > 10 * 1024 * 1024) {
+      aviso('O PDF passa de 10 MB. Envie um PDF menor.');
+      return;
+    }
+    var leitor = new FileReader();
+    leitor.onload = function () {
+      enviar(String(leitor.result).split(',')[1], arquivo.name);
+    };
+    leitor.onerror = function () { aviso('Não consegui ler o PDF.'); };
+    leitor.readAsDataURL(arquivo);
+  };
+}
+
+/* ---------- dados da igreja (só administrador) ---------- */
+function telaDadosIgreja() {
+  var ig = estado.igreja || {};
+  tela(
+    '<h1>Dados da igreja</h1>' +
+    (ig.logo_url ?
+      '<img class="logo-igreja" src="' + esc(ig.logo_url) + '" alt="">' : '') +
+    '<label for="logo">Logo</label>' +
+    '<input id="logo" type="file" accept="image/*">' +
+    (ig.logo_url ?
+      '<button type="button" class="botao-claro botao-pequeno" ' +
+      'id="btn-retirar-logo">Retirar logo</button>' : '') +
+    campo('nome', 'Nome da igreja', 'text', ig.nome) +
+    campo('telefone', 'Telefone', 'tel', ig.telefone) +
+    campo('email', 'E-mail', 'email', ig.email) +
+    camposEndereco('end', ig) +
+    campo('cnpj', 'CNPJ', 'text', ig.cnpj) +
+    campo('chave-pix', 'Chave Pix', 'text', ig.chave_pix) +
+    campo('numero-aviso', 'WhatsApp para aviso do dízimo', 'tel',
+      ig.numero_aviso_pix) +
+    '<h2>Redes sociais</h2>' +
+    campo('rede-facebook', 'Facebook', 'url', ig.rede_facebook) +
+    campo('rede-instagram', 'Instagram', 'url', ig.rede_instagram) +
+    campo('rede-youtube', 'YouTube', 'url', ig.rede_youtube) +
+    campo('rede-tiktok', 'TikTok', 'url', ig.rede_tiktok) +
+    campo('rede-whatsapp', 'WhatsApp', 'tel', ig.rede_whatsapp) +
+    '<button type="button" class="botao-verde" id="btn-salvar">Salvar</button>' +
+    botaoVoltar()
+  );
+  ligarVoltar(telaPainel);
+  var novaLogo = null;
+  document.getElementById('logo').onchange = function () {
+    var arquivo = this.files && this.files[0];
+    if (!arquivo) return;
+    reduzirImagem(arquivo, 600).then(function (dataUrl) {
+      novaLogo = dataUrl;
+      aviso('Logo pronta. Toque em Salvar.');
+    }).catch(erro);
+  };
+  var btnRetirar = document.getElementById('btn-retirar-logo');
+  if (btnRetirar) {
+    btnRetirar.onclick = function () {
+      novaLogo = '';
+      aviso('Logo retirada ao salvar.');
+    };
+  }
+  document.getElementById('btn-salvar').onclick = function () {
+    var dados = {
+      nome: valor('nome'), telefone: valor('telefone'),
+      email: valor('email'), cnpj: valor('cnpj'),
+      chave_pix: valor('chave-pix'),
+      numero_aviso_pix: valor('numero-aviso'),
+      rede_facebook: valor('rede-facebook'),
+      rede_instagram: valor('rede-instagram'),
+      rede_youtube: valor('rede-youtube'),
+      rede_tiktok: valor('rede-tiktok'),
+      rede_whatsapp: valor('rede-whatsapp')
+    };
+    if (novaLogo !== null) dados.logo_url = novaLogo;
+    Object.assign(dados, lerEndereco('end'));
+    ocupado(this, api('atualizar_igreja', dados)).then(function (j) {
+      estado.igreja = j.igreja;
+      guardarSessao();
+      aviso('Dados da igreja salvos.');
+      telaPainel();
+    }).catch(erro);
+  };
+}
+
+/* ---------- membros (só administrador) ---------- */
+function telaMembros() {
+  tela('<h1>Membros</h1><div id="lista"></div>' + botaoVoltar());
+  ligarVoltar(telaPainel);
+  api('listar_membros', {}).then(function (j) {
+    var lista = document.getElementById('lista');
+    if (!lista) return;
+    var membros = (j.membros || []).slice().sort(function (a, b) {
+      return String(a.nome).localeCompare(String(b.nome), 'pt-BR');
+    });
+    if (!membros.length) {
+      lista.innerHTML = '<p class="cinza">Nenhum membro cadastrado.</p>';
+      return;
+    }
+    lista.innerHTML = '';
+    membros.forEach(function (m) {
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'item-lista';
+      btn.innerHTML = '<b>' + esc(m.nome) + '</b><br>' +
+        esc(rotuloDe(FUNCOES, m.funcao)) + ' • ' +
+        esc(rotuloDe(PAPEIS, m.papel)) +
+        (m.telefone ? '<br>' + esc(m.telefone) : '');
+      btn.onclick = function () { telaMembro(m); };
+      lista.appendChild(btn);
+    });
+  }).catch(erro);
+}
+function telaMembro(m) {
+  tela(
+    '<h1>' + esc(m.nome) + '</h1>' +
+    (m.telefone ? '<p>Telefone: ' + esc(m.telefone) + '</p>' : '') +
+    (m.email ? '<p>E-mail: ' + esc(m.email) + '</p>' : '') +
+    (m.cpf ? '<p>CPF: ' + esc(m.cpf) + '</p>' : '') +
+    (m.rg ? '<p>RG: ' + esc(m.rg) + '</p>' : '') +
+    escolha('funcao', 'Função eclesiástica', FUNCOES, m.funcao) +
+    '<button type="button" id="btn-salvar-funcao">Salvar função</button>' +
+    escolha('papel', 'Permissão', PAPEIS, m.papel) +
+    '<button type="button" id="btn-salvar-papel">Salvar permissão</button>' +
+    '<button type="button" class="botao-claro" id="btn-carteirinha">' +
+    'Emitir/renovar carteirinha</button>' + botaoVoltar()
+  );
+  ligarVoltar(telaMembros);
+  document.getElementById('btn-salvar-funcao').onclick = function () {
+    ocupado(this, api('definir_funcao', {
+      membro_id: m.id, funcao: valor('funcao')
+    })).then(function () {
+      aviso('Função salva.');
+      telaMembros();
+    }).catch(erro);
+  };
+  document.getElementById('btn-salvar-papel').onclick = function () {
+    ocupado(this, api('definir_papel', {
+      membro_id: m.id, papel: valor('papel')
+    })).then(function () {
+      aviso('Permissão salva.');
+      telaMembros();
+    }).catch(erro);
+  };
+  document.getElementById('btn-carteirinha').onclick = function () {
+    ocupado(this, api('emitir_carteirinha', { membro_id: m.id }))
+      .then(function () { aviso('Carteirinha emitida por 12 meses.'); })
+      .catch(erro);
+  };
+}
+
+/* ---------- fluxo de caixa (gestão) ---------- */
+function telaFluxoCaixa() {
+  var agora = new Date();
+  tela(
+    '<h1>Fluxo de caixa</h1>' +
+    campo('mes', 'Mês', 'month',
+      agora.getFullYear() + '-' +
+      String(agora.getMonth() + 1).padStart(2, '0')) +
+    '<div id="area"></div>' + botaoVoltar()
+  );
+  ligarVoltar(telaPainel);
+  function carregar() {
+    var partes = valor('mes').split('-');
+    api('fluxo_caixa', {
+      ano: Number(partes[0]), mes: Number(partes[1])
+    }).then(function (j) {
+      var area = document.getElementById('area');
+      if (!area) return;
+      var html =
+        '<div class="cartao"><p>Entradas: <b>' + moeda(j.entradas) +
+        '</b><br>Saídas: <b>' + moeda(j.saidas) + '</b></p>' +
+        '<p>Saldo<br><span class="saldo' +
+        (j.saldo < 0 ? ' negativo' : '') + '">' + moeda(j.saldo) +
+        '</span></p></div>';
+      html += (j.lancamentos || []).map(function (l) {
+        var rotulos = {
+          dizimo: 'Dízimo', oferta: 'Oferta', saida: 'Saída'
+        };
+        return '<div class="item-lista">' + dataBR(l.data) + ' — ' +
+          esc(rotulos[l.tipo] || l.tipo) +
+          (l.membro_nome ? ' • ' + esc(l.membro_nome) : '') +
+          (l.categoria ? ' • ' + esc(l.categoria) : '') +
+          '<br><b>' + (l.tipo === 'saida' ? '- ' : '+ ') +
+          moeda(l.valor) + '</b> (' +
+          esc(rotuloDe(FORMAS, l.forma)) + ')</div>';
+      }).join('');
+      area.innerHTML = html;
+    }).catch(erro);
+  }
+  document.getElementById('mes').onchange = carregar;
+  carregar();
+}
+
+/* ---------- abertura ---------- */
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('sw.js').catch(function () {});
+}
+if (estado.token && estado.usuario) telaPainel();
+else telaInicial();
