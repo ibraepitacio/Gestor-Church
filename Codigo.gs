@@ -12,9 +12,13 @@
 // Sessao: token aleatorio guardado na planilha, validade de 30 dias.
 //
 // HONESTO SOBRE WHATSAPP: este servidor nao tem linha propria de WhatsApp,
-// entao NAO envia codigo por WhatsApp automaticamente. Quando o canal e
-// WhatsApp, ele gera o codigo e devolve para a equipe enviar manualmente
-// (igual ao sistema web atual). E-mail vai de verdade, via MailApp.
+// entao NAO envia codigo nem aviso por WhatsApp automaticamente. Quando o
+// canal e WhatsApp, ele gera o codigo e devolve para a equipe enviar
+// manualmente (igual ao sistema web atual). Cadastro novo (v1.6.0) gera
+// aviso interno so para administradores (sininho + notificacao no aparelho
+// do gestor pelo aplicativo) e link wa.me com mensagem pronta: quem toca
+// no link e que envia pelo proprio WhatsApp. E-mail vai de verdade, via
+// MailApp.
 
 var ABAS = {
   Igrejas: ['id','nome','telefone','email','endereco','cnpj','chave_pix','logo_url',
@@ -25,12 +29,14 @@ var ABAS = {
   Usuarios: ['id','igreja_id','nome','telefone','email','nascimento','endereco',
              'funcao','atividade','papel','sal','senha_hash','foto_url','criado_em',
              'cpf','rg','endereco_rua','endereco_numero','endereco_complemento',
-             'endereco_cep','endereco_bairro','endereco_cidade','endereco_estado'],
+             'endereco_cep','endereco_bairro','endereco_cidade','endereco_estado',
+             'batizado_na_igreja','data_batismo'],
   Codigos: ['destino','canal','finalidade','codigo','expira_em','usado','criado_em'],
   Sessoes: ['token','usuario_id','expira_em','criado_em'],
   Lancamentos: ['id','igreja_id','tipo','categoria','valor','data','forma',
                 'membro_id','membro_nome','justificativa','lancado_por','criado_em'],
-  Avisos: ['id','igreja_id','titulo','texto','autor','criado_em','imagem','autor_id'],
+  Avisos: ['id','igreja_id','titulo','texto','autor','criado_em','imagem','autor_id',
+           'destino','link_whatsapp'],
   Celulas: ['id','igreja_id','nome','lider','hospedeiro','endereco','dia','horario','status','arquivos','criado_em',
             'endereco_rua','endereco_numero','endereco_complemento',
             'vice_lider','lider_id','vice_lider_id',
@@ -79,7 +85,7 @@ function planilha_() {
   // Conferir os cabecalhos das 11 abas a cada chamada era um dos gargalos:
   // confere uma vez e lembra por 6 horas no CacheService.
   var cacheCab = cacheScript_();
-  if (id && cacheCab && cacheCab.get('gc_cabecalhos_v150')) ABAS_PRONTAS_ = true;
+  if (id && cacheCab && cacheCab.get('gc_cabecalhos_v160')) ABAS_PRONTAS_ = true;
   if (!ABAS_PRONTAS_) {
     ABAS_PRONTAS_ = true;
     Object.keys(ABAS).forEach(function (nome) {
@@ -94,7 +100,7 @@ function planilha_() {
     });
     var padrao = ss.getSheetByName('Página1') || ss.getSheetByName('Sheet1');
     if (padrao && ss.getSheets().length > 1) ss.deleteSheet(padrao);
-    if (cacheCab) cacheCab.put('gc_cabecalhos_v150', '1', 21600);
+    if (cacheCab) cacheCab.put('gc_cabecalhos_v160', '1', 21600);
   }
   return ss;
 }
@@ -223,6 +229,8 @@ function publicoUsuario_(u, comDocumentos, semFoto) {
     endereco_cep: u.endereco_cep || '', endereco_bairro: u.endereco_bairro || '',
     endereco_cidade: u.endereco_cidade || '', endereco_estado: u.endereco_estado || '',
     funcao: u.funcao, atividade: u.atividade, papel: u.papel,
+    batizado_na_igreja: u.batizado_na_igreja === 'sim' ? 'sim' : 'nao',
+    data_batismo: dataISO_(u.data_batismo),
     foto_url: semFoto ? '' : u.foto_url };
   // CPF/RG so para o proprio usuario (cadastro/entrar/meu perfil) e para o
   // administrador na tela Membros; nunca para outros membros nem na carteirinha.
@@ -312,6 +320,101 @@ function redesDoPedido_(d) {
 }
 
 // ---------- codigo de autenticacao (6 numeros) ----------
+
+// ---------- batismo (v1.6.0) ----------
+// Campo nos dados: batizado na igreja local (sim/nao) + data de batismo.
+// Certificado so para quem foi batizado na igreja local e tem data.
+function normalizarBatismo_(d, atual) {
+  var batizado = d.batizado_na_igreja === undefined
+    ? (atual && atual.batizado_na_igreja === 'sim' ? 'sim' : 'nao')
+    : (String(d.batizado_na_igreja).toLowerCase() === 'sim' ? 'sim' : 'nao');
+  var data = d.data_batismo === undefined
+    ? dataISO_(atual && atual.data_batismo)
+    : String(d.data_batismo || '').slice(0, 10);
+  if (data && !/^\d{4}-\d{2}-\d{2}$/.test(data)) return null;
+  return { batizado_na_igreja: batizado, data_batismo: data };
+}
+function pastorPresidente_(igrejaId) {
+  var usuarios = linhas_('Usuarios').filter(function (m) {
+    return m.igreja_id === igrejaId;
+  });
+  var pastor = usuarios.filter(function (m) {
+    return ehPastor_(m) && m.papel === 'administrador';
+  })[0] || usuarios.filter(function (m) { return ehPastor_(m); })[0] ||
+    usuarios.filter(function (m) { return m.papel === 'administrador'; })[0];
+  return pastor ? pastor.nome : '';
+}
+function certificadoBatismo_(u) {
+  if (u.batizado_na_igreja !== 'sim' || !dataISO_(u.data_batismo))
+    return erro_('Certificado e so para quem foi batizado na igreja local, com a data de batismo cadastrada.');
+  var ig = achar_('Igrejas', 'id', u.igreja_id);
+  return { ok: true, certificado: {
+    nome: u.nome, data_batismo: dataISO_(u.data_batismo),
+    pastor_presidente: pastorPresidente_(u.igreja_id),
+    igreja: ig ? { nome: ig.nome, cnpj: ig.cnpj || '',
+                   endereco: ig.endereco || '', logo_url: ig.logo_url || '' }
+               : null } };
+}
+
+// ---------- aviso de cadastro novo (v1.6.0) ----------
+// Cadastro novo notifica o gestor no sininho: aviso interno com destino
+// 'administradores' (membro comum nao ve, nem na janela flutuante) e a
+// notificacao no aparelho do gestor vem do aplicativo, que le os avisos.
+// WhatsApp: o servidor NAO envia sozinho (sem linha propria). Ele monta o
+// link wa.me com a mensagem pronta - no aviso do sininho (para o gestor
+// falar com quem se cadastrou) e na resposta do cadastro (para quem se
+// cadastrou avisar o gestor tocando no link). Quem envia e a pessoa.
+function numeroWhatsApp_(telefone) {
+  var n = String(telefone || '').replace(/[^0-9]/g, '');
+  if (n.length === 10 || n.length === 11) n = '55' + n;
+  return n.length >= 12 ? n : '';
+}
+function linkWhatsApp_(telefone, mensagem) {
+  var n = numeroWhatsApp_(telefone);
+  return n ? 'https://wa.me/' + n + '?text=' + encodeURIComponent(mensagem) : '';
+}
+function gestorDaIgreja_(igrejaId) {
+  var admins = linhas_('Usuarios').filter(function (m) {
+    return m.igreja_id === igrejaId && m.papel === 'administrador';
+  });
+  return admins.filter(function (m) { return ehPastor_(m); })[0] ||
+         admins[0] || null;
+}
+function avisarCadastroNovo_(igreja, novoUsuario, tipoCadastro) {
+  // tipoCadastro: 'membro' ou 'igreja' (filial avisa tambem a matriz).
+  var nomeIgreja = igreja ? igreja.nome : '';
+  var texto = tipoCadastro === 'igreja'
+    ? 'Nova igreja cadastrada: ' + nomeIgreja + ' (responsavel: ' +
+      novoUsuario.nome + ').'
+    : 'Novo cadastro de membro: ' + novoUsuario.nome +
+      (nomeIgreja ? ' na ' + nomeIgreja : '') + '.';
+  var linkNovo = linkWhatsApp_(novoUsuario.telefone,
+    'Ola, ' + novoUsuario.nome + '! Vi seu cadastro no Gestor Church' +
+    (nomeIgreja ? ' da ' + nomeIgreja : '') + '. Seja bem-vindo(a)!');
+  var igrejasAvisadas = [igreja.id];
+  if (igreja.tipo === 'filial' && igreja.matriz_id)
+    igrejasAvisadas.push(igreja.matriz_id);
+  igrejasAvisadas.forEach(function (igrejaId) {
+    inserir_('Avisos', { id: uid_(), igreja_id: igrejaId,
+      titulo: 'Novo cadastro', texto: texto, autor: 'Gestor Church',
+      autor_id: '', imagem: '', criado_em: agoraISO_(),
+      destino: 'administradores', link_whatsapp: linkNovo });
+  });
+  // Link para quem se cadastrou avisar o gestor no WhatsApp (mensagem
+  // pronta). Igreja matriz nova nao tem gestor acima: sem link.
+  var igrejaDoGestor = tipoCadastro === 'igreja'
+    ? (igreja.tipo === 'filial' ? achar_('Igrejas', 'id', igreja.matriz_id) : null)
+    : igreja;
+  if (!igrejaDoGestor) return null;
+  var gestor = gestorDaIgreja_(igrejaDoGestor.id);
+  if (!gestor || gestor.id === novoUsuario.id) return null;
+  var link = linkWhatsApp_(gestor.telefone,
+    'Ola! Acabei de me cadastrar no Gestor Church' +
+    (nomeIgreja ? ' da ' + nomeIgreja : '') + '. Meu nome e ' +
+    novoUsuario.nome + '.');
+  return link ? { link: link, gestor: gestor.nome } : null;
+}
+
 function pedirCodigo_(d) {
   var destino = String(d.destino || '').trim();
   var canal = d.canal === 'whatsapp' ? 'whatsapp' : 'email';
@@ -364,6 +467,10 @@ function criarUsuario_(igrejaId, d, papel) {
     endereco_bairro: String(d.endereco_bairro || ''),
     endereco_cidade: String(d.endereco_cidade || ''),
     endereco_estado: String(d.endereco_estado || '') };
+  var batismo = normalizarBatismo_(d, null) ||
+    { batizado_na_igreja: 'nao', data_batismo: '' };
+  u.batizado_na_igreja = batismo.batizado_na_igreja;
+  u.data_batismo = batismo.data_batismo;
   inserir_('Usuarios', u);
   return u;
 }
@@ -375,6 +482,8 @@ function cadastrarIgreja_(d) {
     return erro_('Digite o CPF do pastor/gestor com 11 numeros.');
   if (!String(pastor.rg || '').trim())
     return erro_('Digite o RG do pastor/gestor.');
+  if (!normalizarBatismo_(pastor, null))
+    return erro_('Confira a data de batismo.');
   if (achar_('Usuarios', 'email', pastor.email)) return erro_('Ja existe cadastro com este e-mail. Use Entrar.');
   var problema = conferirCodigo_(d.destino_autenticacao, d.codigo_autenticacao, 'cadastro');
   if (problema) return erro_(problema);
@@ -410,8 +519,9 @@ function cadastrarIgreja_(d) {
   // sem escolha de permissao: papel enviado no pedido e ignorado.
   pastor.papel = 'administrador';
   var u = criarUsuario_(igreja.id, pastor, 'administrador');
+  var avisoWhats = avisarCadastroNovo_(igreja, u, 'igreja');
   return { ok: true, token: novaSessao_(u.id), usuario: publicoUsuario_(u, true),
-           igreja: publicoIgreja_(igreja, true) };
+           igreja: publicoIgreja_(igreja, true), aviso_whatsapp: avisoWhats };
 }
 function entrar_(d) {
   var u = achar_('Usuarios', 'email', String(d.email || '').trim());
@@ -447,11 +557,14 @@ function cadastrarMembro_(d) {
     return erro_('Digite o CPF com 11 numeros.');
   if (d.rg !== undefined && d.rg !== null && String(d.rg).trim() === '' && cpfMembro)
     return erro_('Digite o RG.');
+  if (!normalizarBatismo_(d, null))
+    return erro_('Confira a data de batismo.');
   if (achar_('Usuarios', 'email', d.email)) return erro_('Ja existe cadastro com este e-mail. Use Entrar.');
   d.funcao = 'membro'; // funcao eclesiastica so o administrador define depois
   var u = criarUsuario_(ig.id, d, 'membro');
+  var avisoWhatsMembro = avisarCadastroNovo_(ig, u, 'membro');
   return { ok: true, token: novaSessao_(u.id), usuario: publicoUsuario_(u, true),
-           igreja: publicoIgreja_(ig, false) };
+           igreja: publicoIgreja_(ig, false), aviso_whatsapp: avisoWhatsMembro };
 }
 
 // Igrejas que o usuario alcanca: matriz ve ela + filiais; filial so ela.
@@ -590,6 +703,10 @@ function salvarMeusDados_(u, d) {
              FUNCOES_ECLESIASTICAS_.indexOf(d.funcao) >= 0) ? d.funcao : u.funcao,
     atividade: atividades.indexOf(d.atividade) >= 0 ? d.atividade : (u.atividade || ''),
     cpf: cpf, rg: String(d.rg || '').trim() };
+  var batismo = normalizarBatismo_(d, u);
+  if (!batismo) return erro_('Confira a data de batismo.');
+  campos.batizado_na_igreja = batismo.batizado_na_igreja;
+  campos.data_batismo = batismo.data_batismo;
   var partes = partesEndereco_(d);
   Object.keys(partes).forEach(function (c) { campos[c] = partes[c]; });
   atualizar_('Usuarios', u._linha, campos);
@@ -1184,16 +1301,23 @@ function aniversariantes_(u, ids, d) {
   }).sort(function (a, b) { return a.dia - b.dia; });
   return { ok: true, aniversariantes: aniv };
 }
-function avisos_(ids) {
+function avisos_(u, ids) {
   var avisos = linhas_('Avisos').filter(function (a) {
-      return ids.indexOf(a.igreja_id) >= 0;
+      if (ids.indexOf(a.igreja_id) < 0) return false;
+      // Aviso de cadastro novo e so para administradores: membro comum
+      // nao ve no sininho nem na janela flutuante.
+      if (a.destino === 'administradores' &&
+          (!u || u.papel !== 'administrador')) return false;
+      return true;
     })
     .sort(function (a, b) { return String(a.criado_em) < String(b.criado_em) ? 1 : -1; })
     .slice(0, 50)
     .map(function (a) {
       return { id: a.id, igreja_id: a.igreja_id, titulo: a.titulo || '',
                texto: a.texto || '', imagem: a.imagem || '',
-               autor: a.autor, criado_em: a.criado_em };
+               autor: a.autor, criado_em: a.criado_em,
+               destino: a.destino || '',
+               link_whatsapp: a.link_whatsapp || '' };
     });
   return { ok: true, avisos: avisos };
 }
@@ -1236,7 +1360,7 @@ function painelCompleto_(u, d) {
   });
   var resultado = { ok: true,
     perfil: perfil_(u),
-    avisos: avisos_(ids),
+    avisos: avisos_(u, ids),
     celulas: celulas,
     textos: textos_(u, ids),
     aniversariantes: aniversariantes_(u, ids, { mes: mes }),
@@ -1347,7 +1471,7 @@ function doPost(e) {
     if (acao === 'relatorio_mes') return json_(relatorioMes_(u, d));
     if (acao === 'historico_dizimo') return json_(historicoDizimo_(u, d));
     if (acao === 'aniversariantes') return json_(aniversariantes_(u, ids, d));
-    if (acao === 'listar_avisos') return json_(avisos_(ids));
+    if (acao === 'listar_avisos') return json_(avisos_(u, ids));
     if (acao === 'postar_aviso') {
       // Postagem estilo Facebook: texto, imagem ou os dois, sem titulo.
       if (!ehGestor_(u)) return json_(erro_('So gestores/auxiliares postam avisos.'));
@@ -1364,7 +1488,8 @@ function doPost(e) {
       }
       var novoAviso = { id: uid_(), igreja_id: u.igreja_id, titulo: d.titulo || '',
         texto: textoAviso, autor: u.nome, autor_id: u.id,
-        imagem: imagemAviso, criado_em: agoraISO_() };
+        imagem: imagemAviso, criado_em: agoraISO_(),
+        destino: '', link_whatsapp: '' };
       inserir_('Avisos', novoAviso);
       return json_({ ok: true, aviso: novoAviso });
     }
@@ -1405,6 +1530,7 @@ function doPost(e) {
     if (acao === 'salvar_meus_dados') return json_(salvarMeusDados_(u, d));
     if (acao === 'emitir_carteirinha') return json_(emitirCarteirinha_(u, d));
     if (acao === 'minha_carteirinha') return json_(minhaCarteirinha_(u));
+    if (acao === 'certificado_batismo') return json_(certificadoBatismo_(u));
     return json_(erro_('Acao desconhecida: ' + acao));
   } catch (err) {
     return json_(erro_('Erro no servidor: ' + err.message));
