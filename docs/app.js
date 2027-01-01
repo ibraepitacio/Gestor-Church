@@ -1283,6 +1283,13 @@ function rotuloHistoricoMensagem(m) {
   return { cabeca: cabeca, previa: previa };
 }
 
+function linkPdfDireto(url) {
+  var u = String(url || '');
+  var m = u.match(/\/file\/d\/([\w-]+)/) || u.match(/[?&]id=([\w-]+)/);
+  if (!m) return u;
+  return 'https://drive.usercontent.google.com/download?id=' + m[1] +
+    '&export=download&confirm=t';
+}
 function mensagensHtml(mensagens) {
   if (!mensagens || !mensagens.length)
     return '<p class="cinza">Nenhuma palavra postada ainda.</p>';
@@ -1298,7 +1305,7 @@ function mensagensHtml(mensagens) {
   html += '<div class="cartao">' + caixaMensagemHtml(atual) +
     (textoMensagem(atual, 'texto') ? '<p>' + esc(textoMensagem(atual, 'texto')) + '</p>' : '') +
     (atual.pdf_url ?
-      '<p><a href="' + esc(atual.pdf_url) +
+      '<p><a href="' + esc(linkPdfDireto(atual.pdf_url)) +
       '" target="_blank" rel="noopener">Abrir PDF' +
       (textoMensagem(atual, 'pdf_nome') ? ': ' + esc(textoMensagem(atual, 'pdf_nome')) : '') + '</a></p>' : '') +
     '<p class="cinza">' + esc(rotAtual.cabeca) + '</p>' +
@@ -1310,7 +1317,7 @@ function mensagensHtml(mensagens) {
         '<p><strong>' + esc(rot.cabeca) + '</strong></p>' +
         (rot.previa && !m.pdf_url ? '<p>' + esc(rot.previa) + '</p>' : '') +
         (m.pdf_url ?
-          '<p><a href="' + esc(m.pdf_url) +
+          '<p><a href="' + esc(linkPdfDireto(m.pdf_url)) +
           '" target="_blank" rel="noopener">' + esc(rot.previa || 'PDF') + '</a></p>' : '') +
         botoesMensagemHtml(m) + '</div>';
     }).join('');
