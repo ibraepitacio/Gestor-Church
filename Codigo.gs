@@ -1,0 +1,475 @@
+// Gestor Church - servidor compartilhado (Google Apps Script + planilha)
+// Roda gratuito na conta Google do Reginaldo. O app Android e o sistema web
+// chamam ESTE mesmo servidor, entao usam o MESMO banco de dados (a planilha).
+//
+// Segredos ficam em Propriedades do script (nunca neste codigo):
+//   SEGREDO_CARTEIRINHA - texto longo e aleatorio, usado para assinar a
+//                         carteirinha. Se nao existir, o servidor gera um
+//                         sozinho na primeira emissao e guarda la.
+//   PLANILHA_ID         - preenchido sozinho na primeira chamada.
+//
+// Senhas NUNCA ficam em texto puro: guardamos sal + hash SHA-256.
+// Sessao: token aleatorio guardado na planilha, validade de 30 dias.
+//
+// HONESTO SOBRE WHATSAPP: este servidor nao tem linha propria de WhatsApp,
+// entao NAO envia codigo por WhatsApp automaticamente. Quando o canal e
+// WhatsApp, ele gera o codigo e devolve para a equipe enviar manualmente
+// (igual ao sistema web atual). E-mail vai de verdade, via MailApp.
+
+var ABAS = {
+  Igrejas: ['id','nome','telefone','email','endereco','cnpj','chave_pix','logo_url',
+            'tipo','matriz_id','codigo_matriz','codigo_convite','numero_aviso_pix','criado_em'],
+  Usuarios: ['id','igreja_id','nome','telefone','email','nascimento','endereco',
+             'funcao','atividade','papel','sal','senha_hash','foto_url','criado_em'],
+  Codigos: ['destino','canal','finalidade','codigo','expira_em','usado','criado_em'],
+  Sessoes: ['token','usuario_id','expira_em','criado_em'],
+  Lancamentos: ['id','igreja_id','tipo','categoria','valor','data','forma',
+                'membro_id','membro_nome','justificativa','lancado_por','criado_em'],
+  Avisos: ['id','igreja_id','titulo','texto','autor','criado_em'],
+  Celulas: ['id','igreja_id','nome','lider','hospedeiro','endereco','dia','horario','status','arquivos','criado_em'],
+  Textos: ['igreja_id','chave','texto','atualizado_em'],
+  Carteirinhas: ['id','usuario_id','igreja_id','emitida_em','validade','assinatura','pastor_presidente'],
+  Solicitacoes: ['id','igreja_id','usuario_id','texto','status','criado_em']
+};
+
+// ---------- planilha ----------
+function planilha_() {
+  var props = PropertiesService.getScriptProperties();
+  var id = props.getProperty('PLANILHA_ID');
+  var ss = id ? SpreadsheetApp.openById(id) : SpreadsheetApp.create('Gestor Church - Banco de dados');
+  if (!id) props.setProperty('PLANILHA_ID', ss.getId());
+  Object.keys(ABAS).forEach(function (nome) {
+    var aba = ss.getSheetByName(nome);
+    if (!aba) { aba = ss.insertSheet(nome); aba.appendRow(ABAS[nome]); }
+  });
+  var padrao = ss.getSheetByName('Página1') || ss.getSheetByName('Sheet1');
+  if (padrao && ss.getSheets().length > 1) ss.deleteSheet(padrao);
+  return ss;
+}
+function aba_(nome) { return planilha_().getSheetByName(nome); }
+function linhas_(nome) {
+  var dados = aba_(nome).getDataRange().getValues();
+  var cab = ABAS[nome], out = [];
+  for (var i = 1; i < dados.length; i++) {
+    if (dados[i].join('') === '') continue;
+    var o = { _linha: i + 1 };
+    cab.forEach(function (c, j) { o[c] = dados[i][j]; });
+    out.push(o);
+  }
+  return out;
+}
+function inserir_(nome, obj) {
+  aba_(nome).appendRow(ABAS[nome].map(function (c) { return obj[c] === undefined ? '' : obj[c]; }));
+  return obj;
+}
+function atualizar_(nome, linha, obj) {
+  ABAS[nome].forEach(function (c, j) {
+    if (obj[c] !== undefined) aba_(nome).getRange(linha, j + 1).setValue(obj[c]);
+  });
+}
+function achar_(nome, campo, valor) {
+  var ls = linhas_(nome);
+  for (var i = 0; i < ls.length; i++)
+    if (String(ls[i][campo]).toLowerCase() === String(valor).toLowerCase()) return ls[i];
+  return null;
+}
+function json_(obj) {
+  return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
+}
+function erro_(msg) { return { ok: false, erro: msg }; }
+function uid_() { return Utilities.getUuid(); }
+function agoraISO_() { return new Date().toISOString(); }
+function codigoCurto_(prefixo) {
+  var letras = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789', s = '';
+  for (var i = 0; i < 6; i++) s += letras.charAt(Math.floor(Math.random() * letras.length));
+  return prefixo + '-' + s;
+}
+
+// ---------- senha e sessao ----------
+function hash_(sal, senha) {
+  var bytes = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, sal + '|' + senha, Utilities.Charset.UTF_8);
+  return bytes.map(function (b) { return ('0' + (b & 0xff).toString(16)).slice(-2); }).join('');
+}
+function novaSessao_(usuarioId) {
+  var token = uid_() + uid_();
+  inserir_('Sessoes', { token: token, usuario_id: usuarioId,
+    expira_em: new Date(Date.now() + 30 * 24 * 3600 * 1000).toISOString(), criado_em: agoraISO_() });
+  return token;
+}
+function usuarioDaSessao_(token) {
+  if (!token) return null;
+  var s = achar_('Sessoes', 'token', token);
+  if (!s || new Date(s.expira_em).getTime() < Date.now()) return null;
+  return achar_('Usuarios', 'id', s.usuario_id);
+}
+function publicoUsuario_(u) {
+  if (!u) return null;
+  return { id: u.id, igreja_id: u.igreja_id, nome: u.nome, telefone: u.telefone, email: u.email,
+    nascimento: u.nascimento, endereco: u.endereco, funcao: u.funcao, atividade: u.atividade,
+    papel: u.papel, foto_url: u.foto_url };
+}
+function publicoIgreja_(ig, comCodigos) {
+  if (!ig) return null;
+  var o = { id: ig.id, nome: ig.nome, telefone: ig.telefone, email: ig.email, endereco: ig.endereco,
+    cnpj: ig.cnpj, chave_pix: ig.chave_pix, logo_url: ig.logo_url, tipo: ig.tipo,
+    matriz_id: ig.matriz_id, numero_aviso_pix: ig.numero_aviso_pix };
+  if (comCodigos) { o.codigo_matriz = ig.codigo_matriz; o.codigo_convite = ig.codigo_convite; }
+  return o;
+}
+function ehGestor_(u) { return u && (u.papel === 'administrador' || u.papel === 'auxiliar'); }
+function ehFinanceiro_(u) { return ehGestor_(u); } // administrador e auxiliar (tesoureiro/gestor financeiro)
+// Pastor sem acesso administrativo (2o pastor, pastor de celula) tem papel
+// 'membro' com funcao 'pastor': nao ve financas, como ditado.
+
+// ---------- codigo de autenticacao (6 numeros) ----------
+function pedirCodigo_(d) {
+  var destino = String(d.destino || '').trim();
+  var canal = d.canal === 'whatsapp' ? 'whatsapp' : 'email';
+  if (!destino) return erro_('Informe o ' + (canal === 'email' ? 'e-mail' : 'WhatsApp') + '.');
+  var codigo = String(Math.floor(100000 + Math.random() * 900000));
+  inserir_('Codigos', { destino: destino, canal: canal, finalidade: d.finalidade || 'cadastro',
+    codigo: codigo, expira_em: new Date(Date.now() + 15 * 60 * 1000).toISOString(),
+    usado: 'NAO', criado_em: agoraISO_() });
+  if (canal === 'email') {
+    MailApp.sendEmail(destino, 'Gestor Church - seu codigo de autenticacao',
+      'Seu codigo do Gestor Church e: ' + codigo + '\nEle vale por 15 minutos.');
+    return { ok: true, canal: canal, mensagem: 'Codigo enviado para o e-mail ' + destino + '.' };
+  }
+  // Sem linha propria de WhatsApp: NAO finge envio automatico.
+  return { ok: true, canal: canal, codigo_para_equipe: codigo,
+    mensagem: 'O servidor nao envia WhatsApp sozinho. A equipe envia este codigo ' +
+              'para o numero ' + destino + ': ' + codigo };
+}
+function conferirCodigo_(destino, codigo, finalidade) {
+  var ls = linhas_('Codigos');
+  for (var i = ls.length - 1; i >= 0; i--) {
+    var c = ls[i];
+    if (String(c.destino).toLowerCase() === String(destino).toLowerCase() &&
+        (c.finalidade || 'cadastro') === (finalidade || 'cadastro')) {
+      if (c.usado === 'SIM') return 'Codigo ja usado. Peca um novo.';
+      if (new Date(c.expira_em).getTime() < Date.now()) return 'Codigo vencido. Peca um novo.';
+      if (String(c.codigo) !== String(codigo).trim()) return 'Codigo nao confere.';
+      atualizar_('Codigos', c._linha, { usado: 'SIM' });
+      return null; // ok
+    }
+  }
+  return 'Nenhum codigo foi pedido para este destino.';
+}
+
+// ---------- cadastros e entrada ----------
+function criarUsuario_(igrejaId, d, papel) {
+  var sal = uid_();
+  var u = { id: uid_(), igreja_id: igrejaId, nome: d.nome || '', telefone: d.telefone || '',
+    email: String(d.email || '').trim().toLowerCase(), nascimento: d.nascimento || '',
+    endereco: d.endereco || '', funcao: d.funcao || 'membro', atividade: d.atividade || '',
+    papel: papel, sal: sal, senha_hash: hash_(sal, String(d.senha || '')),
+    foto_url: d.foto_url || '', criado_em: agoraISO_() };
+  inserir_('Usuarios', u);
+  return u;
+}
+function cadastrarIgreja_(d) {
+  var ig = d.igreja || {}, pastor = d.pastor || {};
+  if (!ig.nome || !pastor.nome || !pastor.email || !pastor.senha)
+    return erro_('Preencha nome da igreja, nome, e-mail e senha do pastor.');
+  if (achar_('Usuarios', 'email', pastor.email)) return erro_('Ja existe cadastro com este e-mail. Use Entrar.');
+  var problema = conferirCodigo_(d.destino_autenticacao, d.codigo_autenticacao, 'cadastro');
+  if (problema) return erro_(problema);
+  var tipo = d.codigo_matriz ? 'filial' : 'matriz';
+  var matriz = null;
+  if (tipo === 'filial') {
+    matriz = achar_('Igrejas', 'codigo_matriz', d.codigo_matriz);
+    if (!matriz || matriz.tipo !== 'matriz') return erro_('Codigo da matriz nao confere.');
+  }
+  var igreja = { id: uid_(), nome: ig.nome, telefone: ig.telefone || '', email: ig.email || '',
+    endereco: ig.endereco || '', cnpj: ig.cnpj || '', chave_pix: ig.chave_pix || '',
+    logo_url: ig.logo_url || '', tipo: tipo, matriz_id: matriz ? matriz.id : '',
+    codigo_matriz: tipo === 'matriz' ? codigoCurto_('MATRIZ') : matriz.codigo_matriz,
+    codigo_convite: codigoCurto_('CONVITE'), numero_aviso_pix: ig.numero_aviso_pix || '',
+    criado_em: agoraISO_() };
+  inserir_('Igrejas', igreja);
+  pastor.funcao = pastor.funcao || 'pastor';
+  var u = criarUsuario_(igreja.id, pastor, 'administrador');
+  return { ok: true, token: novaSessao_(u.id), usuario: publicoUsuario_(u),
+           igreja: publicoIgreja_(igreja, true) };
+}
+function entrar_(d) {
+  var u = achar_('Usuarios', 'email', String(d.email || '').trim());
+  if (!u || u.senha_hash !== hash_(u.sal, String(d.senha || '')))
+    return erro_('E-mail ou senha nao conferem.');
+  var ig = achar_('Igrejas', 'id', u.igreja_id);
+  return { ok: true, token: novaSessao_(u.id), usuario: publicoUsuario_(u),
+           igreja: publicoIgreja_(ig, ehGestor_(u)) };
+}
+function redefinirSenha_(d) {
+  var u = achar_('Usuarios', 'email', String(d.email || '').trim());
+  if (!u) return erro_('E-mail nao encontrado.');
+  var problema = conferirCodigo_(d.destino_autenticacao || d.email, d.codigo_autenticacao, 'senha');
+  if (problema) return erro_(problema);
+  var sal = uid_();
+  atualizar_('Usuarios', u._linha, { sal: sal, senha_hash: hash_(sal, String(d.nova_senha || '')) });
+  return { ok: true, mensagem: 'Senha trocada. Agora e so entrar.' };
+}
+function igrejaPorConvite_(d) {
+  var ig = achar_('Igrejas', 'codigo_convite', String(d.codigo_convite || '').trim());
+  if (!ig) return erro_('Codigo de convite nao confere.');
+  return { ok: true, igreja: { id: ig.id, nome: ig.nome, endereco: ig.endereco } };
+}
+function cadastrarMembro_(d) {
+  var ig = achar_('Igrejas', 'codigo_convite', String(d.codigo_convite || '').trim());
+  if (!ig) return erro_('Codigo de convite nao confere.');
+  if (!d.nome || !d.email || !d.senha) return erro_('Preencha nome, e-mail e senha.');
+  if (achar_('Usuarios', 'email', d.email)) return erro_('Ja existe cadastro com este e-mail. Use Entrar.');
+  var u = criarUsuario_(ig.id, d, 'membro');
+  return { ok: true, token: novaSessao_(u.id), usuario: publicoUsuario_(u),
+           igreja: publicoIgreja_(ig, false) };
+}
+
+// Igrejas que o usuario alcanca: matriz ve ela + filiais; filial so ela.
+function igrejasDoUsuario_(u) {
+  var minha = achar_('Igrejas', 'id', u.igreja_id);
+  if (!minha) return [];
+  if (minha.tipo !== 'matriz') return [minha];
+  return linhas_('Igrejas').filter(function (ig) {
+    return ig.id === minha.id || ig.matriz_id === minha.id;
+  });
+}
+function idsAlcancaveis_(u) { return igrejasDoUsuario_(u).map(function (ig) { return ig.id; }); }
+
+// ---------- financas ----------
+function lancar_(u, d) {
+  var tipo = d.tipo; // dizimo | oferta | saida
+  if (['dizimo', 'oferta', 'saida'].indexOf(tipo) < 0) return erro_('Tipo de lancamento invalido.');
+  var valor = Number(d.valor);
+  if (!valor || valor <= 0) return erro_('Informe um valor maior que zero.');
+  var hoje = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd');
+  var data = d.data || hoje;
+  if (tipo === 'saida' && !ehFinanceiro_(u)) return erro_('So o gestor/tesoureiro lanca saida.');
+  var membroId = d.membro_id || '', membroNome = d.membro_nome || '';
+  if (!ehFinanceiro_(u)) { // membro so lanca o proprio dizimo/oferta
+    if (tipo === 'saida') return erro_('Sem permissao.');
+    membroId = u.id; membroNome = u.nome;
+  }
+  if (data !== hoje && ehFinanceiro_(u) && !String(d.justificativa || '').trim())
+    return erro_('Data diferente de hoje pede justificativa.');
+  var l = { id: uid_(), igreja_id: d.igreja_id && idsAlcancaveis_(u).indexOf(d.igreja_id) >= 0 ? d.igreja_id : u.igreja_id,
+    tipo: tipo, categoria: d.categoria || '', valor: valor, data: data,
+    forma: d.forma || 'pix', membro_id: membroId, membro_nome: membroNome,
+    justificativa: d.justificativa || '', lancado_por: u.nome, criado_em: agoraISO_() };
+  inserir_('Lancamentos', l);
+  var ig = achar_('Igrejas', 'id', l.igreja_id);
+  return { ok: true, lancamento: l, numero_aviso_pix: ig ? ig.numero_aviso_pix : '' };
+}
+function lancamentosDoMes_(u, d) {
+  var ids = idsAlcancaveis_(u);
+  var agora = new Date();
+  var mes = Number(d.mes || (agora.getMonth() + 1)), ano = Number(d.ano || agora.getFullYear());
+  return linhas_('Lancamentos').filter(function (l) {
+    var p = String(l.data).slice(0, 10).split('-');
+    return ids.indexOf(l.igreja_id) >= 0 && Number(p[0]) === ano && Number(p[1]) === mes;
+  }).sort(function (a, b) { return String(a.data) < String(b.data) ? -1 : 1; });
+}
+function fluxoCaixa_(u, d) {
+  if (!ehFinanceiro_(u)) return erro_('Financas sao do gestor/tesoureiro.');
+  var ls = lancamentosDoMes_(u, d), entradas = 0, saidas = 0;
+  ls.forEach(function (l) {
+    if (l.tipo === 'saida') saidas += Number(l.valor); else entradas += Number(l.valor);
+  });
+  return { ok: true, entradas: entradas, saidas: saidas, saldo: entradas - saidas, lancamentos: ls };
+}
+function relatorioMes_(u, d) {
+  if (!ehFinanceiro_(u)) return erro_('Relatorio e do gestor/tesoureiro.');
+  var ls = lancamentosDoMes_(u, d), dizimistas = {}, gastos = {}, ofertas = 0;
+  ls.forEach(function (l) {
+    if (l.tipo === 'dizimo') {
+      var nome = l.membro_nome || 'Sem nome';
+      dizimistas[nome] = (dizimistas[nome] || 0) + Number(l.valor);
+    } else if (l.tipo === 'oferta') ofertas += Number(l.valor);
+    else gastos[l.categoria || 'outras'] = (gastos[l.categoria || 'outras'] || 0) + Number(l.valor);
+  });
+  return { ok: true, dizimistas: dizimistas, ofertas: ofertas, gastos: gastos };
+}
+function historicoDizimo_(u, d) {
+  var alvo = (ehFinanceiro_(u) && d.membro_id) ? d.membro_id : u.id;
+  var ls = linhas_('Lancamentos').filter(function (l) {
+    return l.tipo === 'dizimo' && l.membro_id === alvo; // oferta NAO entra aqui
+  }).sort(function (a, b) { return String(a.data) < String(b.data) ? 1 : -1; });
+  return { ok: true, historico: ls.map(function (l) {
+    return { data: String(l.data).slice(0, 10), valor: Number(l.valor), forma: l.forma };
+  }) };
+}
+
+// ---------- carteirinha ----------
+function segredo_() {
+  var props = PropertiesService.getScriptProperties();
+  var s = props.getProperty('SEGREDO_CARTEIRINHA');
+  if (!s) { s = uid_() + uid_(); props.setProperty('SEGREDO_CARTEIRINHA', s); }
+  return s;
+}
+function assinar_(id, validade) { return hash_(segredo_(), id + '|' + validade).slice(0, 16); }
+function emitirCarteirinha_(u, d) {
+  if (u.papel !== 'administrador') return erro_('So o administrador emite/renova carteirinha.');
+  var alvo = achar_('Usuarios', 'id', d.membro_id || u.id);
+  if (!alvo || idsAlcancaveis_(u).indexOf(alvo.igreja_id) < 0) return erro_('Membro nao encontrado.');
+  var validade = new Date(Date.now() + 365 * 24 * 3600 * 1000).toISOString().slice(0, 10);
+  var existente = achar_('Carteirinhas', 'usuario_id', alvo.id);
+  var id = existente ? existente.id : uid_();
+  var dados = { id: id, usuario_id: alvo.id, igreja_id: alvo.igreja_id,
+    emitida_em: agoraISO_().slice(0, 10), validade: validade,
+    assinatura: assinar_(id, validade), pastor_presidente: d.pastor_presidente || u.nome };
+  if (existente) atualizar_('Carteirinhas', existente._linha, dados);
+  else inserir_('Carteirinhas', dados);
+  return { ok: true, carteirinha: montarCarteirinha_(dados) };
+}
+function montarCarteirinha_(c) {
+  var membro = achar_('Usuarios', 'id', c.usuario_id);
+  var ig = achar_('Igrejas', 'id', c.igreja_id);
+  return { codigo: c.id + '.' + c.assinatura, validade: String(c.validade).slice(0, 10),
+    emitida_em: String(c.emitida_em).slice(0, 10), pastor_presidente: c.pastor_presidente,
+    membro: publicoUsuario_(membro), igreja: ig ? { nome: ig.nome, cnpj: ig.cnpj, endereco: ig.endereco } : null,
+    frase: 'Valida em todo o territorio brasileiro',
+    valida: new Date(c.validade).getTime() >= Date.now() };
+}
+function minhaCarteirinha_(u) {
+  var c = achar_('Carteirinhas', 'usuario_id', u.id);
+  if (!c) return erro_('Carteirinha ainda nao emitida. Peca ao administrador.');
+  return { ok: true, carteirinha: montarCarteirinha_(c) };
+}
+function conferirCarteirinha_(d) {
+  var partes = String(d.codigo || '').trim().split('.');
+  if (partes.length !== 2) return erro_('Codigo da carteirinha nao confere.');
+  var c = achar_('Carteirinhas', 'id', partes[0]);
+  if (!c || assinar_(c.id, String(c.validade).slice(0, 10)) !== partes[1])
+    return erro_('Carteirinha nao encontrada ou codigo adulterado.');
+  return { ok: true, carteirinha: montarCarteirinha_(c) };
+}
+
+// ---------- rotas ----------
+function doGet(e) {
+  var p = (e && e.parameter) || {};
+  if (p.acao === 'ping') return json_({ ok: true, servico: 'Gestor Church', hora: agoraISO_() });
+  if (p.acao === 'conferir_carteirinha') return json_(conferirCarteirinha_(p));
+  return json_({ ok: true, servico: 'Gestor Church',
+    mensagem: 'Servidor no ar. O app conversa com este endereco.' });
+}
+function doPost(e) {
+  try {
+    var corpo = JSON.parse(e.postData.contents || '{}');
+    var acao = corpo.acao, d = corpo.dados || {};
+    // Rotas publicas (sem sessao)
+    if (acao === 'ping') return json_({ ok: true, servico: 'Gestor Church' });
+    if (acao === 'pedir_codigo') return json_(pedirCodigo_(d));
+    if (acao === 'cadastrar_igreja') return json_(cadastrarIgreja_(d));
+    if (acao === 'entrar') return json_(entrar_(d));
+    if (acao === 'redefinir_senha') return json_(redefinirSenha_(d));
+    if (acao === 'igreja_por_convite') return json_(igrejaPorConvite_(d));
+    if (acao === 'cadastrar_membro') return json_(cadastrarMembro_(d));
+    if (acao === 'conferir_carteirinha') return json_(conferirCarteirinha_(d));
+
+    var u = usuarioDaSessao_(corpo.token);
+    if (!u) return json_(erro_('Sessao vencida. Entre de novo.'));
+    var ids = idsAlcancaveis_(u);
+
+    if (acao === 'meu_perfil') {
+      var ig = achar_('Igrejas', 'id', u.igreja_id);
+      return json_({ ok: true, usuario: publicoUsuario_(u), igreja: publicoIgreja_(ig, ehGestor_(u)) });
+    }
+    if (acao === 'listar_igrejas') {
+      var lista = igrejasDoUsuario_(u);
+      return json_({ ok: true, igrejas: lista.map(function (x) { return publicoIgreja_(x, ehGestor_(u)); }),
+                     tem_filial: lista.length > 1 });
+    }
+    if (acao === 'listar_membros') {
+      if (!ehGestor_(u) && u.funcao !== 'pastor') return json_(erro_('Lista de membros e da gestao.'));
+      var membros = linhas_('Usuarios').filter(function (m) { return ids.indexOf(m.igreja_id) >= 0; });
+      return json_({ ok: true, membros: membros.map(publicoUsuario_) });
+    }
+    if (acao === 'atualizar_igreja') {
+      if (u.papel !== 'administrador') return json_(erro_('So o administrador altera a igreja.'));
+      var minha = achar_('Igrejas', 'id', u.igreja_id);
+      var campos = {};
+      ['nome','telefone','email','endereco','cnpj','chave_pix','logo_url','numero_aviso_pix']
+        .forEach(function (c) { if (d[c] !== undefined) campos[c] = d[c]; });
+      atualizar_('Igrejas', minha._linha, campos);
+      return json_({ ok: true, igreja: publicoIgreja_(achar_('Igrejas', 'id', u.igreja_id), true) });
+    }
+    if (acao === 'definir_papel') { // administrador promove auxiliar/pastor sem acesso etc.
+      if (u.papel !== 'administrador') return json_(erro_('So o administrador define permissoes.'));
+      var alvo = achar_('Usuarios', 'id', d.membro_id);
+      if (!alvo || ids.indexOf(alvo.igreja_id) < 0) return json_(erro_('Membro nao encontrado.'));
+      if (['administrador','auxiliar','membro'].indexOf(d.papel) < 0) return json_(erro_('Papel invalido.'));
+      atualizar_('Usuarios', alvo._linha, { papel: d.papel, funcao: d.funcao || alvo.funcao });
+      return json_({ ok: true });
+    }
+    if (acao === 'lancar') return json_(lancar_(u, d));
+    if (acao === 'fluxo_caixa') return json_(fluxoCaixa_(u, d));
+    if (acao === 'relatorio_mes') return json_(relatorioMes_(u, d));
+    if (acao === 'historico_dizimo') return json_(historicoDizimo_(u, d));
+    if (acao === 'aniversariantes') {
+      var mes = Number(d.mes || (new Date().getMonth() + 1));
+      var aniv = linhas_('Usuarios').filter(function (m) {
+        return ids.indexOf(m.igreja_id) >= 0 && m.nascimento &&
+               Number(String(m.nascimento).slice(5, 7)) === mes;
+      }).map(function (m) {
+        return { nome: m.nome, dia: Number(String(m.nascimento).slice(8, 10)),
+                 nascimento: String(m.nascimento).slice(0, 10) };
+      }).sort(function (a, b) { return a.dia - b.dia; });
+      return json_({ ok: true, aniversariantes: aniv });
+    }
+    if (acao === 'listar_avisos') {
+      var avisos = linhas_('Avisos').filter(function (a) { return ids.indexOf(a.igreja_id) >= 0; })
+        .sort(function (a, b) { return String(a.criado_em) < String(b.criado_em) ? 1 : -1; });
+      return json_({ ok: true, avisos: avisos });
+    }
+    if (acao === 'postar_aviso') {
+      if (!ehGestor_(u)) return json_(erro_('So gestores/auxiliares postam avisos.'));
+      inserir_('Avisos', { id: uid_(), igreja_id: u.igreja_id, titulo: d.titulo || '',
+        texto: d.texto || '', autor: u.nome, criado_em: agoraISO_() });
+      return json_({ ok: true });
+    }
+    if (acao === 'listar_celulas') {
+      return json_({ ok: true, celulas: linhas_('Celulas').filter(function (c) {
+        return ids.indexOf(c.igreja_id) >= 0; }) });
+    }
+    if (acao === 'cadastrar_celula') {
+      if (!ehGestor_(u) && u.funcao !== 'pastor') return json_(erro_('Cadastro de celula e da gestao/pastor.'));
+      var cel = { id: uid_(), igreja_id: u.igreja_id, nome: d.nome || '', lider: d.lider || '',
+        hospedeiro: d.hospedeiro || '', endereco: d.endereco || '', dia: d.dia || '',
+        horario: d.horario || '', status: d.status || 'ativa', arquivos: d.arquivos || '',
+        criado_em: agoraISO_() };
+      inserir_('Celulas', cel);
+      return json_({ ok: true, celula: cel });
+    }
+    if (acao === 'ler_textos') { // visao, missao, documentos (estatuto/ata como texto/link)
+      var textos = {};
+      linhas_('Textos').forEach(function (t) {
+        if (ids.indexOf(t.igreja_id) >= 0) textos[t.chave] = t.texto;
+      });
+      return json_({ ok: true, textos: textos });
+    }
+    if (acao === 'salvar_texto') {
+      if (!ehGestor_(u)) return json_(erro_('So o gestor edita visao/missao/documentos.'));
+      var existente = null;
+      linhas_('Textos').forEach(function (t) {
+        if (t.igreja_id === u.igreja_id && t.chave === d.chave) existente = t;
+      });
+      var reg = { igreja_id: u.igreja_id, chave: d.chave, texto: d.texto || '', atualizado_em: agoraISO_() };
+      if (existente) atualizar_('Textos', existente._linha, reg); else inserir_('Textos', reg);
+      return json_({ ok: true });
+    }
+    if (acao === 'solicitar_alteracao') { // membro pede, gestao analisa
+      inserir_('Solicitacoes', { id: uid_(), igreja_id: u.igreja_id, usuario_id: u.id,
+        texto: d.texto || '', status: 'pendente', criado_em: agoraISO_() });
+      return json_({ ok: true, mensagem: 'Pedido enviado para analise.' });
+    }
+    if (acao === 'listar_solicitacoes') {
+      if (!ehGestor_(u)) return json_(erro_('Solicitacoes sao da gestao.'));
+      return json_({ ok: true, solicitacoes: linhas_('Solicitacoes').filter(function (s) {
+        return ids.indexOf(s.igreja_id) >= 0; }) });
+    }
+    if (acao === 'emitir_carteirinha') return json_(emitirCarteirinha_(u, d));
+    if (acao === 'minha_carteirinha') return json_(minhaCarteirinha_(u));
+    return json_(erro_('Acao desconhecida: ' + acao));
+  } catch (err) {
+    return json_(erro_('Erro no servidor: ' + err.message));
+  }
+}
