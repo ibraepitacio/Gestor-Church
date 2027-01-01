@@ -1464,13 +1464,17 @@ function caixaMensagemHtml(m) {
     '<input type="checkbox" data-selecionar-mensagem="' + esc(m.id) +
     '"> Selecionar</label>';
 }
-function botoesMensagemHtml(m) {
-  // Editar/apagar: só o administrador (o servidor confere de novo).
+function botoesMensagemHtml(m, comExcluir) {
+  // Editar e, na mensagem atual, o botão vermelho Excluir logo abaixo
+  // (no lugar do antigo Apagar mensagem): só o administrador.
+  // O Excluir apaga as selecionadas (atual + histórico).
   if (!ehAdmin()) return '';
   return '<button type="button" class="botao-claro botao-pequeno" ' +
     'data-editar-mensagem="' + esc(m.id) + '">Editar mensagem</button>' +
-    '<button type="button" class="botao-claro botao-pequeno" ' +
-    'data-apagar-mensagem="' + esc(m.id) + '">Apagar mensagem</button>';
+    (comExcluir
+      ? '<button type="button" data-excluir-selecionadas ' +
+        'style="background:#B42318">Excluir</button>'
+      : '');
 }
 
 function pareceUuid(v) {
@@ -1509,9 +1513,7 @@ function mensagensHtml(mensagens) {
   var html = '';
   if (ehAdmin()) {
     html += '<label class="selecionar-mensagem">' +
-      '<input type="checkbox" data-selecionar-todas> Selecionar todas</label>' +
-      '<button type="button" data-apagar-selecionadas ' +
-      'style="background:#B42318">Apagar selecionadas</button>';
+      '<input type="checkbox" data-selecionar-todas> Selecionar todas</label>';
   }
   html += '<div class="cartao">' + caixaMensagemHtml(atual) +
     (textoMensagem(atual, 'texto') ? '<p>' + esc(textoMensagem(atual, 'texto')) + '</p>' : '') +
@@ -1520,7 +1522,7 @@ function mensagensHtml(mensagens) {
       '" target="_blank" rel="noopener">Abrir PDF' +
       (textoMensagem(atual, 'pdf_nome') ? ': ' + esc(textoMensagem(atual, 'pdf_nome')) : '') + '</a></p>' : '') +
     '<p class="cinza">' + esc(rotAtual.cabeca) + '</p>' +
-    botoesMensagemHtml(atual) + '</div>';
+    botoesMensagemHtml(atual, true) + '</div>';
   if (mensagens.length > 1) {
     html += '<h2>Histórico</h2>' + mensagens.slice(1).map(function (m) {
       var rot = rotuloHistoricoMensagem(m);
@@ -1561,19 +1563,7 @@ function ligarBotoesMensagem(area, mensagens, recarregar) {
       };
     });
   }
-  area.querySelectorAll('[data-apagar-mensagem]').forEach(function (btn) {
-    btn.onclick = function () {
-      if (!confirm('Apagar esta mensagem da célula?')) return;
-      ocupado(btn, api('apagar_mensagem_celula', {
-        mensagem_id: btn.getAttribute('data-apagar-mensagem')
-      })).then(function () {
-        invalidarCache('ler_mensagem_celula');
-        aviso('Mensagem apagada.');
-        if (recarregar) recarregar();
-      }).catch(erro);
-    };
-  });
-  var btnSelecionadas = area.querySelector('[data-apagar-selecionadas]');
+  var btnSelecionadas = area.querySelector('[data-excluir-selecionadas]');
   if (btnSelecionadas) {
     btnSelecionadas.onclick = function () {
       var ids = caixas.filter(function (c) { return c.checked; })
@@ -1583,13 +1573,13 @@ function ligarBotoesMensagem(area, mensagens, recarregar) {
         return;
       }
       if (!confirm(ids.length === 1
-          ? 'Apagar a mensagem selecionada?'
-          : 'Apagar as ' + ids.length + ' mensagens selecionadas?')) return;
+          ? 'Excluir a mensagem selecionada?'
+          : 'Excluir as ' + ids.length + ' mensagens selecionadas?')) return;
       ocupado(btnSelecionadas, api('apagar_mensagens_celula', {
         mensagem_ids: ids
       })).then(function () {
         invalidarCache('ler_mensagem_celula');
-        aviso(ids.length === 1 ? 'Mensagem apagada.' : 'Mensagens apagadas.');
+        aviso(ids.length === 1 ? 'Mensagem excluída.' : 'Mensagens excluídas.');
         if (recarregar) recarregar();
       }).catch(erro);
     };
@@ -1607,7 +1597,7 @@ function telaEditarMensagem(m, recarregar) {
   document.getElementById('btn-salvar').onclick = function () {
     var texto = valor('texto-editar');
     if (!texto && !m.pdf_url && !m.pdf_id && !m.pdf_nome) {
-      aviso('Escreva a mensagem ou apague a mensagem.');
+      aviso('Escreva a mensagem ou exclua a mensagem.');
       return;
     }
     ocupado(this, api('editar_mensagem_celula', {

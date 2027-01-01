@@ -66,3 +66,7 @@ No repositório `ibraepitacio/Gestor-Church`:
   e iPhone já com o código da igreja; botão "Apagar selecionadas";
   editar PDF sem texto salva; sininho só conta aviso visível e zera ao
   abrir a lista.
+- v1.6.2 (igual ao Android): retirado o botão "Apagar mensagem"; o
+  botão vermelho virou **Excluir**, abaixo de "Editar mensagem" da
+  mensagem atual, excluindo as selecionadas (atual + histórico) com
+  confirmação da quantidade.
