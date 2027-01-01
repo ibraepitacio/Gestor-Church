@@ -87,6 +87,38 @@ function fimRede() {
   if (!chamadasRede) document.getElementById('barra-rede').hidden = true;
 }
 
+/* Rapidez (v1.5.0): cache persistente no aparelho (localStorage), igual
+   ao Android. A aba mostra o guardado na hora e atualiza em segundo
+   plano; resposta igual nao redesenha (sem piscar nem ficar em branco). */
+function chaveCache(acao, dados) {
+  var extra = dados && Object.keys(dados).length
+    ? '_' + JSON.stringify(dados) : '';
+  return 'gc_cache_' + acao + '_' +
+    ((estado.usuario && estado.usuario.id) || '') + extra;
+}
+function guardarCache(acao, dados, json) {
+  if (!json || !json.ok) return;
+  try {
+    localStorage.setItem(chaveCache(acao, dados), JSON.stringify(json));
+  } catch (e) { /* aparelho sem espaco: segue sem cache */ }
+}
+function buscarComCache(acao, dados, mostrar, aoErro) {
+  var guardado = null;
+  try { guardado = localStorage.getItem(chaveCache(acao, dados)); }
+  catch (e) {}
+  var tinhaCache = false;
+  if (guardado) {
+    try { mostrar(JSON.parse(guardado)); tinhaCache = true; }
+    catch (e) {}
+  }
+  api(acao, dados).then(function (j) {
+    guardarCache(acao, dados, j);
+    if (JSON.stringify(j) !== guardado) mostrar(j);
+  }).catch(function (e) {
+    if (!tinhaCache) (aoErro || erro)(e);
+  });
+}
+
 /* ---------- peças de tela ---------- */
 var app = document.getElementById('app');
 function esc(s) {
@@ -678,18 +710,41 @@ function telaPainel() {
   });
   atualizarPainel();
 }
+var ultimoPreCarregamento = 0;
 function atualizarPainel() {
-  api('meu_perfil', {}).then(function (j) {
-    var mudou = JSON.stringify(j.igreja) !== JSON.stringify(estado.igreja) ||
-      JSON.stringify(j.usuario) !== JSON.stringify(estado.usuario);
-    estado.usuario = j.usuario;
-    estado.igreja = j.igreja;
+  // Uma chamada so pre-carrega todas as abas no cache do aparelho.
+  var agora = Date.now();
+  if (agora - ultimoPreCarregamento < 60000) return;
+  ultimoPreCarregamento = agora;
+  api('painel_completo', {}).then(function (j) {
+    guardarCache('listar_avisos', {}, j.avisos);
+    guardarCache('listar_celulas', {}, j.celulas);
+    guardarCache('ler_textos', {}, j.textos);
+    guardarCache('aniversariantes',
+      { mes: new Date().getMonth() + 1 }, j.aniversariantes);
+    guardarCache('historico_dizimo', {}, j.historico);
+    guardarCache('minha_carteirinha', {}, j.carteirinha);
+    guardarCache('listar_membros', {}, j.membros);
+    guardarCache('listar_igrejas', {}, j.igrejas);
+    var hoje = new Date();
+    guardarCache('fluxo_caixa',
+      { ano: hoje.getFullYear(), mes: hoje.getMonth() + 1 }, j.fluxo);
+    guardarCache('relatorio_mes',
+      { ano: hoje.getFullYear(), mes: hoje.getMonth() + 1 }, j.relatorio);
+    Object.keys(j.mensagens_por_celula || {}).forEach(function (celulaId) {
+      guardarCache('ler_mensagem_celula', { celula_id: celulaId },
+        j.mensagens_por_celula[celulaId]);
+    });
+    var perfil = j.perfil || {};
+    var mudou = JSON.stringify(perfil.igreja) !==
+        JSON.stringify(estado.igreja) ||
+      JSON.stringify(perfil.usuario) !== JSON.stringify(estado.usuario);
+    if (perfil.usuario) estado.usuario = perfil.usuario;
+    if (perfil.igreja) estado.igreja = perfil.igreja;
     guardarSessao();
-    if (mudou && document.getElementById('btn-sininho')) telaPainel();
-  }).catch(function () {});
-  api('listar_avisos', {}).then(function (j) {
+    var avisos = (j.avisos && j.avisos.avisos) || [];
     var vistos = avisosVistos();
-    var novos = (j.avisos || []).filter(function (a) {
+    var novos = avisos.filter(function (a) {
       return vistos.indexOf(a.id) < 0;
     });
     var contador = document.getElementById('contador-avisos');
@@ -698,7 +753,16 @@ function atualizarPainel() {
       contador.hidden = false;
     }
     if (novos.length && !ehGestor()) mostrarAvisoFlutuante(novos[0]);
-  }).catch(function () {});
+    else if (mudou && document.getElementById('btn-sininho')) telaPainel();
+  }).catch(function () {
+    // Servidor antigo sem painel_completo: caminho anterior.
+    ultimoPreCarregamento = 0;
+    api('meu_perfil', {}).then(function (j) {
+      estado.usuario = j.usuario;
+      estado.igreja = j.igreja;
+      guardarSessao();
+    }).catch(function () {});
+  });
 }
 function mostrarAvisoFlutuante(avisoNovo) {
   var fundo = document.createElement('div');
@@ -804,7 +868,7 @@ function telaDizimoOferta(tipo) {
 function telaHistorico() {
   tela('<h1>Histórico do dízimo</h1><div id="lista"></div>' + botaoVoltar());
   ligarVoltar(telaPainel);
-  api('historico_dizimo', {}).then(function (j) {
+  buscarComCache('historico_dizimo', {}, function (j) {
     var lista = document.getElementById('lista');
     if (!lista) return;
     if (!j.historico || !j.historico.length) {
@@ -815,7 +879,7 @@ function telaHistorico() {
       return '<div class="item-lista">' + dataBR(l.data) + ' — <b>' +
         moeda(l.valor) + '</b> (' + esc(rotuloDe(FORMAS, l.forma)) + ')</div>';
     }).join('');
-  }).catch(erro);
+  });
 }
 
 /* ---------- meus dados e carteirinha ---------- */
@@ -879,7 +943,7 @@ function telaMeusDados() {
 function telaCarteirinha() {
   tela('<h1>Minha carteirinha</h1><div id="area"></div>' + botaoVoltar());
   ligarVoltar(telaMeusDados);
-  api('minha_carteirinha', {}).then(function (j) {
+  buscarComCache('minha_carteirinha', {}, function (j) {
     var c = j.carteirinha;
     var m = c.membro || {};
     var ig = c.igreja || {};
@@ -906,7 +970,7 @@ function telaCarteirinha() {
         (m.nome || '') + '\nValidade: ' + dataBR(c.validade) +
         '\nCódigo: ' + c.codigo);
     };
-  }).catch(function (e) {
+  }, function (e) {
     document.getElementById('area').innerHTML =
       '<p>' + esc(e.message) + '</p>' +
       (ehAdmin() ?
@@ -936,8 +1000,8 @@ function telaAniversariantes() {
   );
   ligarVoltar(telaPainel);
   function carregar() {
-    api('aniversariantes', { mes: Number(valor('mes')) })
-      .then(function (j) {
+    buscarComCache('aniversariantes', { mes: Number(valor('mes')) },
+      function (j) {
         var lista = document.getElementById('lista');
         if (!lista) return;
         if (!j.aniversariantes || !j.aniversariantes.length) {
@@ -949,7 +1013,7 @@ function telaAniversariantes() {
           return '<div class="item-lista">🎂 ' + dataBR(a.nascimento) +
             ' — <b>' + esc(a.nome) + '</b></div>';
         }).join('');
-      }).catch(erro);
+      });
   }
   document.getElementById('mes').onchange = carregar;
   carregar();
@@ -959,7 +1023,7 @@ function telaAniversariantes() {
 function telaAvisos() {
   tela('<h1>Avisos</h1><div id="lista"></div>' + botaoVoltar());
   ligarVoltar(telaPainel);
-  api('listar_avisos', {}).then(function (j) {
+  buscarComCache('listar_avisos', {}, function (j) {
     var lista = document.getElementById('lista');
     if (!lista) return;
     var avisos = j.avisos || [];
@@ -977,7 +1041,7 @@ function telaAvisos() {
         '<p class="cinza">Por ' + esc(a.autor || '') + ' • ' +
         dataBR(a.criado_em) + '</p></div>';
     }).join('');
-  }).catch(erro);
+  });
 }
 function telaPostarAviso() {
   tela(
@@ -1027,7 +1091,7 @@ function telaPostarAviso() {
 function telaTexto(titulo, chaves, podeEditar) {
   tela('<h1>' + esc(titulo) + '</h1><div id="area"></div>' + botaoVoltar());
   ligarVoltar(telaPainel);
-  api('ler_textos', {}).then(function (j) {
+  buscarComCache('ler_textos', {}, function (j) {
     var area = document.getElementById('area');
     if (!area) return;
     var textos = j.textos || {};
@@ -1069,7 +1133,7 @@ function telaTexto(titulo, chaves, podeEditar) {
         }).catch(erro);
       };
     }
-  }).catch(erro);
+  });
 }
 function telaVisaoMissao() {
   telaTexto('Nossa Visão e Missão',
@@ -1128,15 +1192,15 @@ function telaCelulas() {
     telaListaCelulas();
   }
 }
-function buscarCelulas() {
-  return api('listar_celulas', {}).then(function (j) {
-    return j.celulas || [];
+function buscarCelulas(mostrar) {
+  buscarComCache('listar_celulas', {}, function (j) {
+    mostrar(j.celulas || []);
   });
 }
 function telaListaCelulas() {
   tela('<h1>Células</h1><div id="lista"></div>' + botaoVoltar());
   ligarVoltar(ehGestor() ? telaCelulas : telaPainel);
-  buscarCelulas().then(function (celulas) {
+  buscarCelulas(function (celulas) {
     var lista = document.getElementById('lista');
     if (!lista) return;
     if (!celulas.length) {
@@ -1175,7 +1239,7 @@ function telaListaCelulas() {
       }
       lista.appendChild(div);
     });
-  }).catch(erro);
+  });
 }
 function telaFormularioCelula(c) {
   var editando = !!c;
@@ -1229,7 +1293,7 @@ function telaFormularioCelula(c) {
 function telaEscolherCelulaMensagem() {
   tela('<h1>Mensagem</h1><div id="lista"></div>' + botaoVoltar());
   ligarVoltar(telaCelulas);
-  buscarCelulas().then(function (celulas) {
+  buscarCelulas(function (celulas) {
     var lista = document.getElementById('lista');
     if (!lista) return;
     if (!celulas.length) {
@@ -1245,7 +1309,7 @@ function telaEscolherCelulaMensagem() {
       btn.onclick = function () { telaPostarPalavra(c); };
       lista.appendChild(btn);
     });
-  }).catch(erro);
+  });
 }
 function caixaMensagemHtml(m) {
   if (!ehAdmin()) return '';
@@ -1298,9 +1362,7 @@ function mensagensHtml(mensagens) {
   var html = '';
   if (ehAdmin()) {
     html += '<label class="selecionar-mensagem">' +
-      '<input type="checkbox" data-selecionar-todas> Selecionar todas</label>' +
-      '<button type="button" class="botao-claro botao-pequeno" ' +
-      'data-apagar-selecionadas>Apagar selecionadas</button>';
+      '<input type="checkbox" data-selecionar-todas> Selecionar todas</label>';
   }
   html += '<div class="cartao">' + caixaMensagemHtml(atual) +
     (textoMensagem(atual, 'texto') ? '<p>' + esc(textoMensagem(atual, 'texto')) + '</p>' : '') +
@@ -1322,9 +1384,6 @@ function mensagensHtml(mensagens) {
         botoesMensagemHtml(m) + '</div>';
     }).join('');
   }
-  if (ehAdmin())
-    html += '<button type="button" class="botao-claro botao-pequeno" ' +
-      'data-apagar-selecionadas>Apagar selecionadas</button>';
   return html;
 }
 function ligarBotoesMensagem(area, mensagens, recarregar) {
@@ -1353,24 +1412,6 @@ function ligarBotoesMensagem(area, mensagens, recarregar) {
       };
     });
   }
-  area.querySelectorAll('[data-apagar-selecionadas]').forEach(function (btn) {
-    btn.onclick = function () {
-      var ids = caixas.filter(function (caixa) { return caixa.checked; })
-        .map(function (caixa) {
-          return caixa.getAttribute('data-selecionar-mensagem');
-        });
-      if (!ids.length) { aviso('Selecione ao menos uma mensagem.'); return; }
-      if (!confirm(ids.length === 1
-          ? 'Apagar 1 mensagem selecionada?'
-          : 'Apagar ' + ids.length + ' mensagens selecionadas?')) return;
-      ocupado(btn, api('apagar_mensagens_celula', { mensagem_ids: ids }))
-        .then(function () {
-          aviso(ids.length === 1 ? 'Mensagem apagada.'
-            : ids.length + ' mensagens apagadas.');
-          if (recarregar) recarregar();
-        }).catch(erro);
-    };
-  });
   area.querySelectorAll('[data-apagar-mensagem]').forEach(function (btn) {
     btn.onclick = function () {
       if (!confirm('Apagar esta mensagem da célula?')) return;
@@ -1405,7 +1446,7 @@ function telaPalavraCelula(c) {
   tela('<h1>Mensagem da célula</h1><div id="area"></div>' +
     botaoVoltar());
   ligarVoltar(telaListaCelulas);
-  api('ler_mensagem_celula', { celula_id: c.id }).then(function (j) {
+  buscarComCache('ler_mensagem_celula', { celula_id: c.id }, function (j) {
     var area = document.getElementById('area');
     if (area) {
       area.innerHTML = mensagensHtml(j.mensagens);
@@ -1413,7 +1454,7 @@ function telaPalavraCelula(c) {
         telaPalavraCelula(c);
       });
     }
-  }).catch(erro);
+  });
 }
 function telaPostarPalavra(c) {
   tela(
@@ -1428,7 +1469,7 @@ function telaPostarPalavra(c) {
   );
   ligarVoltar(telaEscolherCelulaMensagem);
   function carregarAtual() {
-    api('ler_mensagem_celula', { celula_id: c.id }).then(function (j) {
+    buscarComCache('ler_mensagem_celula', { celula_id: c.id }, function (j) {
       var area = document.getElementById('atual');
       if (area) {
         area.innerHTML = mensagensHtml(j.mensagens);
@@ -1440,7 +1481,7 @@ function telaPostarPalavra(c) {
       if (campoTexto)
         campoTexto.value = (j.mensagens && j.mensagens[0] &&
           j.mensagens[0].texto) || '';
-    }).catch(function () {});
+    }, function () {});
   }
   carregarAtual();
   document.getElementById('btn-postar').onclick = function () {
@@ -1547,7 +1588,7 @@ function telaDadosIgreja() {
 function telaMembros() {
   tela('<h1>Membros</h1><div id="lista"></div>' + botaoVoltar());
   ligarVoltar(telaPainel);
-  api('listar_membros', {}).then(function (j) {
+  buscarComCache('listar_membros', {}, function (j) {
     var lista = document.getElementById('lista');
     if (!lista) return;
     var membros = (j.membros || []).slice().sort(function (a, b) {
@@ -1569,7 +1610,7 @@ function telaMembros() {
       btn.onclick = function () { telaMembro(m); };
       lista.appendChild(btn);
     });
-  }).catch(erro);
+  });
 }
 function telaMembro(m) {
   tela(
@@ -1622,9 +1663,9 @@ function telaFluxoCaixa() {
   ligarVoltar(telaPainel);
   function carregar() {
     var partes = valor('mes').split('-');
-    api('fluxo_caixa', {
+    buscarComCache('fluxo_caixa', {
       ano: Number(partes[0]), mes: Number(partes[1])
-    }).then(function (j) {
+    }, function (j) {
       var area = document.getElementById('area');
       if (!area) return;
       var html =
@@ -1646,7 +1687,7 @@ function telaFluxoCaixa() {
           esc(rotuloDe(FORMAS, l.forma)) + ')</div>';
       }).join('');
       area.innerHTML = html;
-    }).catch(erro);
+    });
   }
   document.getElementById('mes').onchange = carregar;
   carregar();

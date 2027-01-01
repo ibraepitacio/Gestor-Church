@@ -50,3 +50,7 @@ No repositório `ibraepitacio/Gestor-Church`:
 - v1.4.4 (igual ao Android): Histórico da mensagem da célula nunca mostra UUID/id — mostra data, autor e começo do texto ou PDF + nome do arquivo.
 - v1.4.5 (igual ao Android): PDF sozinho posta sem exigir texto; mensagens da célula com caixa de seleção em cada uma e "Selecionar todas" para o administrador apagar as selecionadas de uma vez.
 - v1.4.6 (igual ao Android): PDF da célula abre direto, sem pedir conta do Google.
+- v1.5.0 (igual ao Android): cache persistente no aparelho e
+  pré-carregamento de todas as abas numa chamada só (`painel_completo`)
+  ao abrir o painel; botões "Apagar selecionadas" retirados (caixas de
+  seleção ficam); sem o aviso "Informe a mensagem.".
