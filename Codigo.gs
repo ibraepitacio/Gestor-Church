@@ -930,6 +930,8 @@ function doPost(e) {
     if (acao === 'ler_textos') { // visao, missao, documentos (estatuto/ata como texto/link)
       var textos = {};
       linhas_('Textos').forEach(function (t) {
+        // Documentos (estatuto/ata) so para a gestao; membro le visao/missao.
+        if (t.chave === 'documentos' && !ehGestor_(u)) return;
         if (ids.indexOf(t.igreja_id) >= 0) textos[t.chave] = t.texto;
       });
       return json_({ ok: true, textos: textos });
