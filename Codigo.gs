@@ -741,17 +741,21 @@ function deduplicarCelulas_(lista) {
   });
   return ordem.map(function (chave) { return porChave[chave].celula; });
 }
-function ehLiderCelula_(u, c) {
+// Com id guardado vale o id; o nome so e reserva de celula antiga ou de
+// lider/vice ainda sem cadastro quando o cadastro foi feito.
+function ehLiderPrincipalCelula_(u, c) {
   if (!u || !c) return false;
-  var porId = function (id) { return id && String(id) === String(u.id); };
-  var porNome = function (nome) {
-    return nome && normalizarNome_(nome) === normalizarNome_(u.nome);
-  };
-  // Com id guardado vale o id; o nome so e reserva de celula antiga ou de
-  // lider/vice ainda sem cadastro quando o cadastro foi feito.
-  var lider = c.lider_id ? porId(c.lider_id) : porNome(c.lider);
-  var vice = c.vice_lider_id ? porId(c.vice_lider_id) : porNome(c.vice_lider);
-  return !!(lider || vice);
+  return !!(c.lider_id ? String(c.lider_id) === String(u.id)
+    : (c.lider && normalizarNome_(c.lider) === normalizarNome_(u.nome)));
+}
+function ehViceCelula_(u, c) {
+  if (!u || !c) return false;
+  return !!(c.vice_lider_id ? String(c.vice_lider_id) === String(u.id)
+    : (c.vice_lider
+       && normalizarNome_(c.vice_lider) === normalizarNome_(u.nome)));
+}
+function ehLiderCelula_(u, c) {
+  return ehLiderPrincipalCelula_(u, c) || ehViceCelula_(u, c);
 }
 // Regra do Reginaldo: a palavra/mensagem da celula e liberada para todos
 // os lideres e vice-lideres de todas as celulas da igreja (nao so da
@@ -800,9 +804,12 @@ function publicoCelula_(u, c) {
     dia: normalizarDiaCelula_(c.dia),
     horario: normalizarHorarioCelula_(c.horario),
     status: c.status, criado_em: c.criado_em,
+    sou_lider: ehLiderPrincipalCelula_(u, c),
     sou_lider_ou_vice: ehLiderCelula_(u, c),
-    pode_editar: ehGestor_(u) || ehPastor_(u)
-      || ehLiderCelula_(u, c),
+    // Editar a celula: so o gestor (administrador/auxiliar) e o lider
+    // daquela celula. Vice-lider le a palavra, mas nao edita; lider de
+    // outra celula e pastor sem gestao tambem nao editam esta.
+    pode_editar: ehGestor_(u) || ehLiderPrincipalCelula_(u, c),
     pode_ver_mensagem: pode,
     tem_mensagem: pode && mensagensDaCelula_(c.id).length > 0 };
   // Arquivos/mensagens antigas e ids de lideranca so para quem pode ver a
@@ -878,15 +885,16 @@ function cadastrarCelula_(u, d) {
 function atualizarCelula_(u, d) {
   var c = celulaAlcancavel_(u, d.celula_id || d.id);
   if (!c) return erro_('Celula nao encontrada.');
-  var gestao = ehGestor_(u) || ehPastor_(u);
-  // Lider e vice-lider tem autorizacao de edicao da celula deles.
-  if (!gestao && !ehLiderCelula_(u, c))
-    return erro_('Só o gestor, o líder e o vice-líder editam esta célula.');
+  var gestao = ehGestor_(u);
+  // So o gestor e o lider DAQUELA celula editam. Vice-lider mantem a
+  // leitura da palavra; lider de outra celula nao edita esta.
+  if (!gestao && !ehLiderPrincipalCelula_(u, c))
+    return erro_('Só o gestor e o líder desta célula editam esta célula.');
   if (!String(d.nome || '').trim()) return erro_('Informe o nome da celula.');
   var dados = dadosCelula_(u, d);
   if (dados.erro) return erro_(dados.erro);
   if (!gestao) {
-    // Troca de lider/vice-lider (e arquivos) continua so da gestao/pastor.
+    // Troca de lider/vice-lider (e arquivos) continua so da gestao.
     dados.lider = c.lider; dados.lider_id = c.lider_id || '';
     dados.vice_lider = c.vice_lider || '';
     dados.vice_lider_id = c.vice_lider_id || '';
@@ -962,6 +970,39 @@ function postarMensagemCelula_(u, d) {
            pdf_nome: m.pdf_nome, pdf_url: m.pdf_url,
            pdf_tamanho: m.pdf_tamanho },
            mensagens: mensagensDaCelula_(c.id) };
+}
+// Editar/apagar mensagem da celula: so o administrador, na mensagem
+// atual e no historico. Apagar tambem manda o PDF para a lixeira do Drive.
+function mensagemCelulaDoAdmin_(u, d) {
+  if (u.papel !== 'administrador')
+    return { erro: 'Só o administrador edita ou apaga a mensagem da célula.' };
+  var m = achar_('MensagensCelula', 'id', d.mensagem_id || d.id || '');
+  if (!m || idsAlcancaveis_(u).indexOf(m.igreja_id) < 0)
+    return { erro: 'Mensagem não encontrada.' };
+  return { mensagem: m };
+}
+function editarMensagemCelula_(u, d) {
+  var achada = mensagemCelulaDoAdmin_(u, d);
+  if (achada.erro) return erro_(achada.erro);
+  var m = achada.mensagem;
+  var texto = String(d.texto || '').trim();
+  if (texto.length > 20000) return erro_('Mensagem muito longa.');
+  if (!texto && !m.pdf_url)
+    return erro_('Escreva a mensagem ou apague a mensagem.');
+  atualizar_('MensagensCelula', m._linha, { texto: texto });
+  return { ok: true, mensagens: mensagensDaCelula_(m.celula_id) };
+}
+function apagarMensagemCelula_(u, d) {
+  var achada = mensagemCelulaDoAdmin_(u, d);
+  if (achada.erro) return erro_(achada.erro);
+  var m = achada.mensagem;
+  if (m.pdf_id) {
+    try { DriveApp.getFileById(String(m.pdf_id)).setTrashed(true); }
+    catch (e) { /* PDF ja fora do Drive: apagar a mensagem mesmo assim */ }
+  }
+  aba_('MensagensCelula').deleteRow(m._linha);
+  delete CACHE_LINHAS_['MensagensCelula'];
+  return { ok: true, mensagens: mensagensDaCelula_(m.celula_id) };
 }
 function lerMensagemCelula_(u, d) {
   var c = celulaAlcancavel_(u, d.celula_id);
@@ -1132,6 +1173,8 @@ function doPost(e) {
     if (acao === 'atualizar_celula') return json_(atualizarCelula_(u, d));
     if (acao === 'postar_mensagem_celula') return json_(postarMensagemCelula_(u, d));
     if (acao === 'ler_mensagem_celula') return json_(lerMensagemCelula_(u, d));
+    if (acao === 'editar_mensagem_celula') return json_(editarMensagemCelula_(u, d));
+    if (acao === 'apagar_mensagem_celula') return json_(apagarMensagemCelula_(u, d));
     if (acao === 'ler_textos') { // visao, missao, historia, documentos (estatuto/ata como texto/link)
       var textos = {};
       linhas_('Textos').forEach(function (t) {
