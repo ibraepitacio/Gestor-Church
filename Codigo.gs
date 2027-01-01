@@ -29,7 +29,9 @@ var ABAS = {
                 'membro_id','membro_nome','justificativa','lancado_por','criado_em'],
   Avisos: ['id','igreja_id','titulo','texto','autor','criado_em'],
   Celulas: ['id','igreja_id','nome','lider','hospedeiro','endereco','dia','horario','status','arquivos','criado_em',
-            'endereco_rua','endereco_numero','endereco_complemento'],
+            'endereco_rua','endereco_numero','endereco_complemento',
+            'vice_lider','lider_id','vice_lider_id'],
+  MensagensCelula: ['id','celula_id','igreja_id','texto','autor','autor_id','criado_em'],
   Textos: ['igreja_id','chave','texto','atualizado_em'],
   Carteirinhas: ['id','usuario_id','igreja_id','emitida_em','validade','assinatura','pastor_presidente'],
   Solicitacoes: ['id','igreja_id','usuario_id','texto','status','criado_em']
@@ -463,6 +465,143 @@ function paginaConvite_(codigo) {
     .addMetaTag('viewport', 'width=device-width, initial-scale=1');
 }
 
+
+// ---------- celulas: lider, vice-lider e mensagem ----------
+// A mensagem (estudo) da celula e postada pelo gestor e so pode ser lida
+// pelo gestor e pelo lider/vice-lider daquela celula. A conferencia e feita
+// aqui no servidor, nao so escondendo o botao no aplicativo.
+function normalizarNome_(t) {
+  return String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase().replace(/\s+/g, ' ').trim();
+}
+function ehLiderCelula_(u, c) {
+  if (!u || !c) return false;
+  var porId = function (id) { return id && String(id) === String(u.id); };
+  var porNome = function (nome) {
+    return nome && normalizarNome_(nome) === normalizarNome_(u.nome);
+  };
+  // Com id guardado vale o id; o nome so e reserva de celula antiga ou de
+  // lider/vice ainda sem cadastro quando o cadastro foi feito.
+  var lider = c.lider_id ? porId(c.lider_id) : porNome(c.lider);
+  var vice = c.vice_lider_id ? porId(c.vice_lider_id) : porNome(c.vice_lider);
+  return !!(lider || vice);
+}
+function podeVerMensagemCelula_(u, c) {
+  return ehGestor_(u) || ehLiderCelula_(u, c);
+}
+function mensagensDaCelula_(celulaId) {
+  return linhas_('MensagensCelula').filter(function (m) {
+    return String(m.celula_id) === String(celulaId);
+  }).sort(function (a, b) {
+    return String(a.criado_em) < String(b.criado_em) ? 1 : -1;
+  }).map(function (m) {
+    return { id: m.id, celula_id: m.celula_id, texto: m.texto,
+             autor: m.autor, criado_em: String(m.criado_em) };
+  });
+}
+function publicoCelula_(u, c) {
+  var pode = podeVerMensagemCelula_(u, c);
+  var o = { id: c.id, igreja_id: c.igreja_id, nome: c.nome, lider: c.lider,
+    vice_lider: c.vice_lider || '', hospedeiro: c.hospedeiro,
+    endereco: c.endereco, endereco_rua: c.endereco_rua || '',
+    endereco_numero: c.endereco_numero || '',
+    endereco_complemento: c.endereco_complemento || '',
+    dia: c.dia, horario: c.horario, status: c.status, criado_em: c.criado_em,
+    sou_lider_ou_vice: ehLiderCelula_(u, c),
+    pode_ver_mensagem: pode,
+    tem_mensagem: mensagensDaCelula_(c.id).length > 0 };
+  // Arquivos/mensagens antigas e ids de lideranca so para quem pode ver a
+  // mensagem (gestor, lider ou vice-lider); membro comum nao recebe.
+  if (pode) {
+    o.arquivos = c.arquivos || '';
+    o.lider_id = c.lider_id || '';
+    o.vice_lider_id = c.vice_lider_id || '';
+  }
+  return o;
+}
+function celulaAlcancavel_(u, celulaId) {
+  var c = achar_('Celulas', 'id', celulaId || '');
+  if (!c || idsAlcancaveis_(u).indexOf(c.igreja_id) < 0) return null;
+  return c;
+}
+// Resolve lider/vice: com id de membro cadastrado, o nome vem do cadastro;
+// sem id, guarda o nome digitado (pessoa ainda sem cadastro no aplicativo).
+function resolverLideranca_(u, d) {
+  var ids = idsAlcancaveis_(u);
+  var resolver = function (id, nome, rotulo) {
+    id = String(id || '').trim(); nome = String(nome || '').trim();
+    if (!id) return { id: '', nome: nome };
+    var membro = achar_('Usuarios', 'id', id);
+    if (!membro || ids.indexOf(membro.igreja_id) < 0)
+      return { erro: rotulo + ' nao encontrado entre os membros da igreja.' };
+    return { id: membro.id, nome: membro.nome };
+  };
+  var lider = resolver(d.lider_id, d.lider, 'Lider');
+  if (lider.erro) return lider;
+  var vice = resolver(d.vice_lider_id, d.vice_lider, 'Vice-lider');
+  if (vice.erro) return vice;
+  if (!lider.nome) return { erro: 'Informe o lider da celula.' };
+  return { lider: lider.nome, lider_id: lider.id,
+           vice_lider: vice.nome, vice_lider_id: vice.id };
+}
+function dadosCelula_(u, d) {
+  var lideranca = resolverLideranca_(u, d);
+  if (lideranca.erro) return lideranca;
+  return { nome: String(d.nome || '').trim(),
+    lider: lideranca.lider, lider_id: lideranca.lider_id,
+    vice_lider: lideranca.vice_lider, vice_lider_id: lideranca.vice_lider_id,
+    hospedeiro: d.hospedeiro || '', endereco: montarEndereco_(d),
+    endereco_rua: String(d.endereco_rua || ''),
+    endereco_numero: String(d.endereco_numero || ''),
+    endereco_complemento: String(d.endereco_complemento || ''),
+    dia: d.dia || '', horario: d.horario || '',
+    status: d.status || 'ativa', arquivos: d.arquivos || '' };
+}
+function cadastrarCelula_(u, d) {
+  if (!ehGestor_(u) && u.funcao !== 'pastor')
+    return erro_('Cadastro de celula e da gestao/pastor.');
+  if (!String(d.nome || '').trim()) return erro_('Informe o nome da celula.');
+  var dados = dadosCelula_(u, d);
+  if (dados.erro) return erro_(dados.erro);
+  dados.id = uid_(); dados.igreja_id = u.igreja_id; dados.criado_em = agoraISO_();
+  inserir_('Celulas', dados);
+  return { ok: true, celula: publicoCelula_(u, dados) };
+}
+function atualizarCelula_(u, d) {
+  if (!ehGestor_(u) && u.funcao !== 'pastor')
+    return erro_('Editar celula e da gestao/pastor.');
+  var c = celulaAlcancavel_(u, d.celula_id || d.id);
+  if (!c) return erro_('Celula nao encontrada.');
+  if (!String(d.nome || '').trim()) return erro_('Informe o nome da celula.');
+  var dados = dadosCelula_(u, d);
+  if (dados.erro) return erro_(dados.erro);
+  atualizar_('Celulas', c._linha, dados);
+  return { ok: true, celula: publicoCelula_(u, achar_('Celulas', 'id', c.id)) };
+}
+function postarMensagemCelula_(u, d) {
+  if (!ehGestor_(u))
+    return erro_('So o gestor/administrador posta a mensagem da celula.');
+  var c = celulaAlcancavel_(u, d.celula_id);
+  if (!c) return erro_('Celula nao encontrada.');
+  var texto = String(d.texto || '').trim();
+  if (!texto) return erro_('Escreva a mensagem da celula.');
+  if (texto.length > 20000) return erro_('Mensagem muito longa.');
+  var m = { id: uid_(), celula_id: c.id, igreja_id: c.igreja_id, texto: texto,
+            autor: u.nome, autor_id: u.id, criado_em: agoraISO_() };
+  inserir_('MensagensCelula', m);
+  return { ok: true, mensagem: { id: m.id, celula_id: m.celula_id,
+           texto: m.texto, autor: m.autor, criado_em: m.criado_em },
+           mensagens: mensagensDaCelula_(c.id) };
+}
+function lerMensagemCelula_(u, d) {
+  var c = celulaAlcancavel_(u, d.celula_id);
+  if (!c) return erro_('Celula nao encontrada.');
+  if (!podeVerMensagemCelula_(u, c))
+    return erro_('A mensagem da celula e so para o lider e o vice-lider.');
+  return { ok: true, celula: publicoCelula_(u, c),
+           mensagens: mensagensDaCelula_(c.id) };
+}
+
 // ---------- rotas ----------
 function doGet(e) {
   var p = (e && e.parameter) || {};
@@ -553,20 +692,15 @@ function doPost(e) {
       return json_({ ok: true });
     }
     if (acao === 'listar_celulas') {
+      // Sem a mensagem: ela so sai em ler_mensagem_celula, com permissao.
       return json_({ ok: true, celulas: linhas_('Celulas').filter(function (c) {
-        return ids.indexOf(c.igreja_id) >= 0; }) });
+        return ids.indexOf(c.igreja_id) >= 0;
+      }).map(function (c) { return publicoCelula_(u, c); }) });
     }
-    if (acao === 'cadastrar_celula') {
-      if (!ehGestor_(u) && u.funcao !== 'pastor') return json_(erro_('Cadastro de celula e da gestao/pastor.'));
-      var cel = { id: uid_(), igreja_id: u.igreja_id, nome: d.nome || '', lider: d.lider || '',
-        hospedeiro: d.hospedeiro || '', endereco: montarEndereco_(d), dia: d.dia || '',
-        endereco_rua: String(d.endereco_rua || ''), endereco_numero: String(d.endereco_numero || ''),
-        endereco_complemento: String(d.endereco_complemento || ''),
-        horario: d.horario || '', status: d.status || 'ativa', arquivos: d.arquivos || '',
-        criado_em: agoraISO_() };
-      inserir_('Celulas', cel);
-      return json_({ ok: true, celula: cel });
-    }
+    if (acao === 'cadastrar_celula') return json_(cadastrarCelula_(u, d));
+    if (acao === 'atualizar_celula') return json_(atualizarCelula_(u, d));
+    if (acao === 'postar_mensagem_celula') return json_(postarMensagemCelula_(u, d));
+    if (acao === 'ler_mensagem_celula') return json_(lerMensagemCelula_(u, d));
     if (acao === 'ler_textos') { // visao, missao, documentos (estatuto/ata como texto/link)
       var textos = {};
       linhas_('Textos').forEach(function (t) {
