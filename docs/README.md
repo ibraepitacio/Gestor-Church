@@ -46,3 +46,6 @@ No repositório `ibraepitacio/Gestor-Church`:
 - v1.4.3 (igual ao Android): olhinho da senha animado em todos os campos
   de senha — senha visível, olho aberto; ao esconder, o olho fecha com
   movimento (piscada).
+
+- v1.4.4 (igual ao Android): Histórico da mensagem da célula nunca mostra UUID/id — mostra data, autor e começo do texto ou PDF + nome do arquivo.
+- v1.4.5 (igual ao Android): PDF sozinho posta sem exigir texto; mensagens da célula com caixa de seleção em cada uma e "Selecionar todas" para o administrador apagar as selecionadas de uma vez.

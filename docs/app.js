@@ -1247,6 +1247,12 @@ function telaEscolherCelulaMensagem() {
     });
   }).catch(erro);
 }
+function caixaMensagemHtml(m) {
+  if (!ehAdmin()) return '';
+  return '<label class="selecionar-mensagem">' +
+    '<input type="checkbox" data-selecionar-mensagem="' + esc(m.id) +
+    '"> Selecionar</label>';
+}
 function botoesMensagemHtml(m) {
   // Editar/apagar: só o administrador (o servidor confere de novo).
   if (!ehAdmin()) return '';
@@ -1255,30 +1261,63 @@ function botoesMensagemHtml(m) {
     '<button type="button" class="botao-claro botao-pequeno" ' +
     'data-apagar-mensagem="' + esc(m.id) + '">Apagar mensagem</button>';
 }
+
+function pareceUuid(v) {
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(v || '').trim());
+}
+function textoMensagem(m, campo) {
+  var v = String((m && m[campo]) || '').trim();
+  return pareceUuid(v) ? '' : v;
+}
+function rotuloHistoricoMensagem(m) {
+  var data = dataBR(m.criado_em);
+  if (pareceUuid(data) || !/^\d{2}\/\d{2}\/\d{4}$/.test(data)) data = '';
+  var autor = textoMensagem(m, 'autor');
+  var previa = textoMensagem(m, 'texto').replace(/\s+/g, ' ');
+  if (previa.length > 80) previa = previa.slice(0, 80) + '...';
+  if (!previa && m.pdf_url) {
+    var nomePdf = textoMensagem(m, 'pdf_nome');
+    previa = 'PDF' + (nomePdf ? ' \u2022 ' + nomePdf : '');
+  }
+  var cabeca = [data, autor].filter(Boolean).join(' \u2022 ') || 'Mensagem';
+  return { cabeca: cabeca, previa: previa };
+}
+
 function mensagensHtml(mensagens) {
   if (!mensagens || !mensagens.length)
     return '<p class="cinza">Nenhuma palavra postada ainda.</p>';
   var atual = mensagens[0];
-  var html = '<div class="cartao">' +
-    (atual.texto ? '<p>' + esc(atual.texto) + '</p>' : '') +
+  var rotAtual = rotuloHistoricoMensagem(atual);
+  var html = '';
+  if (ehAdmin()) {
+    html += '<label class="selecionar-mensagem">' +
+      '<input type="checkbox" data-selecionar-todas> Selecionar todas</label>' +
+      '<button type="button" class="botao-claro botao-pequeno" ' +
+      'data-apagar-selecionadas>Apagar selecionadas</button>';
+  }
+  html += '<div class="cartao">' + caixaMensagemHtml(atual) +
+    (textoMensagem(atual, 'texto') ? '<p>' + esc(textoMensagem(atual, 'texto')) + '</p>' : '') +
     (atual.pdf_url ?
       '<p><a href="' + esc(atual.pdf_url) +
-      '" target="_blank" rel="noopener">Abrir PDF: ' +
-      esc(atual.pdf_nome || 'palavra.pdf') + '</a></p>' : '') +
-    '<p class="cinza">' + dataBR(atual.criado_em) + '</p>' +
+      '" target="_blank" rel="noopener">Abrir PDF' +
+      (textoMensagem(atual, 'pdf_nome') ? ': ' + esc(textoMensagem(atual, 'pdf_nome')) : '') + '</a></p>' : '') +
+    '<p class="cinza">' + esc(rotAtual.cabeca) + '</p>' +
     botoesMensagemHtml(atual) + '</div>';
   if (mensagens.length > 1) {
     html += '<h2>Histórico</h2>' + mensagens.slice(1).map(function (m) {
-      return '<div class="item-lista">' +
-        (m.texto ? '<p>' + esc(m.texto) + '</p>' : '') +
+      var rot = rotuloHistoricoMensagem(m);
+      return '<div class="item-lista">' + caixaMensagemHtml(m) +
+        '<p><strong>' + esc(rot.cabeca) + '</strong></p>' +
+        (rot.previa && !m.pdf_url ? '<p>' + esc(rot.previa) + '</p>' : '') +
         (m.pdf_url ?
           '<p><a href="' + esc(m.pdf_url) +
-          '" target="_blank" rel="noopener">Abrir PDF: ' +
-          esc(m.pdf_nome || 'palavra.pdf') + '</a></p>' : '') +
-        '<p class="cinza">' + dataBR(m.criado_em) + '</p>' +
+          '" target="_blank" rel="noopener">' + esc(rot.previa || 'PDF') + '</a></p>' : '') +
         botoesMensagemHtml(m) + '</div>';
     }).join('');
   }
+  if (ehAdmin())
+    html += '<button type="button" class="botao-claro botao-pequeno" ' +
+      'data-apagar-selecionadas>Apagar selecionadas</button>';
   return html;
 }
 function ligarBotoesMensagem(area, mensagens, recarregar) {
@@ -1292,6 +1331,37 @@ function ligarBotoesMensagem(area, mensagens, recarregar) {
     btn.onclick = function () {
       var m = achar(btn.getAttribute('data-editar-mensagem'));
       if (m) telaEditarMensagem(m, recarregar);
+    };
+  });
+  var caixas = Array.prototype.slice.call(
+    area.querySelectorAll('[data-selecionar-mensagem]'));
+  var caixaTodas = area.querySelector('[data-selecionar-todas]');
+  if (caixaTodas) {
+    caixaTodas.onchange = function () {
+      caixas.forEach(function (caixa) { caixa.checked = caixaTodas.checked; });
+    };
+    caixas.forEach(function (caixa) {
+      caixa.onchange = function () {
+        caixaTodas.checked = caixas.every(function (c) { return c.checked; });
+      };
+    });
+  }
+  area.querySelectorAll('[data-apagar-selecionadas]').forEach(function (btn) {
+    btn.onclick = function () {
+      var ids = caixas.filter(function (caixa) { return caixa.checked; })
+        .map(function (caixa) {
+          return caixa.getAttribute('data-selecionar-mensagem');
+        });
+      if (!ids.length) { aviso('Selecione ao menos uma mensagem.'); return; }
+      if (!confirm(ids.length === 1
+          ? 'Apagar 1 mensagem selecionada?'
+          : 'Apagar ' + ids.length + ' mensagens selecionadas?')) return;
+      ocupado(btn, api('apagar_mensagens_celula', { mensagem_ids: ids }))
+        .then(function () {
+          aviso(ids.length === 1 ? 'Mensagem apagada.'
+            : ids.length + ' mensagens apagadas.');
+          if (recarregar) recarregar();
+        }).catch(erro);
     };
   });
   area.querySelectorAll('[data-apagar-mensagem]').forEach(function (btn) {
