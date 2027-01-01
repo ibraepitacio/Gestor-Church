@@ -60,3 +60,9 @@ No repositório `ibraepitacio/Gestor-Church`:
   para batizado na igreja local com data; cadastro novo no sininho do
   gestor e opção de avisar o gestor no WhatsApp com mensagem pronta (sem
   envio automático); logo aprovada como ícone e na tela inicial.
+- v1.6.1: atualização sozinha (rede primeiro no service worker,
+  conferência ao abrir/voltar e recarregamento único quando a versão
+  nova assume, sem perder a sessão); Convidar membros com links Android
+  e iPhone já com o código da igreja; botão "Apagar selecionadas";
+  editar PDF sem texto salva; sininho só conta aviso visível e zera ao
+  abrir a lista.

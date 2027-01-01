@@ -1,6 +1,7 @@
 'use strict';
 /* Gestor Church para iPhone (PWA instalável pela tela inicial).
    Mesmo servidor e mesmo banco de dados do aplicativo Android. */
+var URL_IPHONE = 'https://ibraepitacio.github.io/Gestor-Church/';
 var URL_SERVIDOR = 'https://script.google.com/macros/s/AKfycbzmh74elPycpp75x_QKjls0f22DMYm4CkpWSpWBPdGao9GS5LuMo7Z0MJvYXO6UAvCM/exec';
 /* QR Pix do Reginaldo (sem valor fixo), o mesmo do Android. */
 var PIX_QR_PADRAO = '00020101021126950014BR.GOV.BCB.PIX2573pix-qr.mercadopago.com/instore/ol/v2/ALJ2uBck6rXbLc9btsn7sz94o6PLXj4UuTyL5204000053039865802BR5925INSTITUTO SOLIDARE INSTIT6009SAO PAULO62080504mpis63043FEC';
@@ -102,6 +103,14 @@ function guardarCache(acao, dados, json) {
   try {
     localStorage.setItem(chaveCache(acao, dados), JSON.stringify(json));
   } catch (e) { /* aparelho sem espaco: segue sem cache */ }
+}
+function invalidarCache(acao) {
+  try {
+    Object.keys(localStorage).forEach(function (chave) {
+      if (chave.indexOf('gc_cache_' + acao + '_') === 0)
+        localStorage.removeItem(chave);
+    });
+  } catch (e) {}
 }
 function buscarComCache(acao, dados, mostrar, aoErro) {
   var guardado = null;
@@ -712,6 +721,17 @@ function avisosVistos() {
       'gc_avisos_vistos_' + (estado.usuario && estado.usuario.id)) || '[]');
   } catch (e) { return []; }
 }
+function avisoVisivel(a) {
+  if (!a) return false;
+  if (a.destino === 'administradores' && !ehAdmin()) return false;
+  return !!((a.titulo || '').trim() || (a.texto || '').trim() ||
+    (a.imagem || '').trim() || (a.link_whatsapp || '').trim());
+}
+function avisoContaNoSininho(a) {
+  if (!avisoVisivel(a)) return false;
+  return !a.autor_id || !estado.usuario ||
+    String(a.autor_id) !== String(estado.usuario.id);
+}
 function marcarAvisosVistos(ids) {
   var vistos = avisosVistos();
   ids.forEach(function (id) {
@@ -844,12 +864,12 @@ function atualizarPainel() {
     var avisos = (j.avisos && j.avisos.avisos) || [];
     var vistos = avisosVistos();
     var novos = avisos.filter(function (a) {
-      return vistos.indexOf(a.id) < 0;
+      return avisoContaNoSininho(a) && vistos.indexOf(a.id) < 0;
     });
     var contador = document.getElementById('contador-avisos');
-    if (contador && novos.length) {
+    if (contador) {
       contador.textContent = novos.length;
-      contador.hidden = false;
+      contador.hidden = !novos.length;
     }
     if (novos.length && !ehGestor()) mostrarAvisoFlutuante(novos[0]);
     else if (mudou && document.getElementById('btn-sininho')) telaPainel();
@@ -1132,8 +1152,9 @@ function telaAvisos() {
   buscarComCache('listar_avisos', {}, function (j) {
     var lista = document.getElementById('lista');
     if (!lista) return;
-    var avisos = j.avisos || [];
-    marcarAvisosVistos(avisos.map(function (a) { return a.id; }));
+    var todos = j.avisos || [];
+    var avisos = todos.filter(avisoVisivel);
+    marcarAvisosVistos(todos.map(function (a) { return a.id; }));
     if (!avisos.length) {
       lista.innerHTML = '<p class="cinza">Nenhum aviso ainda.</p>';
       return;
@@ -1192,6 +1213,7 @@ function telaPostarAviso() {
     ocupado(this, api('postar_aviso', {
       texto: texto, imagem_base64: imagemBase64
     })).then(function () {
+      invalidarCache('listar_avisos');
       aviso('Aviso postado.');
       telaPainel();
     }).catch(erro);
@@ -1257,25 +1279,39 @@ function telaHistoria() {
 /* ---------- convidar membros ---------- */
 function telaConvidar() {
   var codigo = (estado.igreja && estado.igreja.codigo_convite) || '';
-  var link = URL_SERVIDOR + '?convite=' + encodeURIComponent(codigo);
+  // Os dois links ja levam o codigo da igreja: ninguem digita codigo.
+  var linkAndroid = URL_SERVIDOR + '?convite=' + encodeURIComponent(codigo);
+  var linkIphone = URL_IPHONE + '?convite=' + encodeURIComponent(codigo);
+  var mensagem = 'Olá! Você foi convidado para o aplicativo Gestor Church da ' +
+    ((estado.igreja && estado.igreja.nome) || 'nossa igreja') + '.' +
+    '\nAndroid: ' + linkAndroid +
+    '\niPhone: ' + linkIphone +
+    '\nAo se cadastrar, você entra automaticamente no rol de membros da igreja.' +
+    '\nSe precisar, o código de convite é: ' + codigo;
   tela(
     '<h1>Convidar membros</h1>' +
     '<div class="cartao"><p class="centro"><b>' + esc(codigo) +
     '</b></p></div>' +
+    '<p><b>Link para Android:</b><br><span class="cinza">' +
+    esc(linkAndroid) + '</span></p>' +
+    '<button type="button" id="btn-copiar-android">Copiar link Android</button>' +
+    '<p><b>Link para iPhone:</b><br><span class="cinza">' +
+    esc(linkIphone) + '</span></p>' +
+    '<button type="button" id="btn-copiar-iphone">Copiar link iPhone</button>' +
     '<button type="button" class="botao-verde" id="btn-compartilhar">' +
-    'Compartilhar convite</button>' +
-    '<button type="button" id="btn-copiar-link">Copiar link</button>' +
+    'Enviar convite (WhatsApp/compartilhar)</button>' +
     '<button type="button" class="botao-claro" id="btn-copiar-codigo">' +
     'Copiar código</button>' + botaoVoltar()
   );
   ligarVoltar(telaPainel);
   document.getElementById('btn-compartilhar').onclick = function () {
-    compartilhar('Você foi convidado para o aplicativo Gestor Church da ' +
-      ((estado.igreja && estado.igreja.nome) || 'nossa igreja') +
-      '. Acesse: ' + link);
+    compartilhar(mensagem);
   };
-  document.getElementById('btn-copiar-link').onclick = function () {
-    copiar(link, 'Link copiado.');
+  document.getElementById('btn-copiar-android').onclick = function () {
+    copiar(linkAndroid, 'Link Android copiado.');
+  };
+  document.getElementById('btn-copiar-iphone').onclick = function () {
+    copiar(linkIphone, 'Link iPhone copiado.');
   };
   document.getElementById('btn-copiar-codigo').onclick = function () {
     copiar(codigo, 'Código copiado.');
@@ -1473,7 +1509,9 @@ function mensagensHtml(mensagens) {
   var html = '';
   if (ehAdmin()) {
     html += '<label class="selecionar-mensagem">' +
-      '<input type="checkbox" data-selecionar-todas> Selecionar todas</label>';
+      '<input type="checkbox" data-selecionar-todas> Selecionar todas</label>' +
+      '<button type="button" data-apagar-selecionadas ' +
+      'style="background:#B42318">Apagar selecionadas</button>';
   }
   html += '<div class="cartao">' + caixaMensagemHtml(atual) +
     (textoMensagem(atual, 'texto') ? '<p>' + esc(textoMensagem(atual, 'texto')) + '</p>' : '') +
@@ -1529,11 +1567,33 @@ function ligarBotoesMensagem(area, mensagens, recarregar) {
       ocupado(btn, api('apagar_mensagem_celula', {
         mensagem_id: btn.getAttribute('data-apagar-mensagem')
       })).then(function () {
+        invalidarCache('ler_mensagem_celula');
         aviso('Mensagem apagada.');
         if (recarregar) recarregar();
       }).catch(erro);
     };
   });
+  var btnSelecionadas = area.querySelector('[data-apagar-selecionadas]');
+  if (btnSelecionadas) {
+    btnSelecionadas.onclick = function () {
+      var ids = caixas.filter(function (c) { return c.checked; })
+        .map(function (c) { return c.getAttribute('data-selecionar-mensagem'); });
+      if (!ids.length) {
+        aviso('Selecione ao menos uma mensagem.');
+        return;
+      }
+      if (!confirm(ids.length === 1
+          ? 'Apagar a mensagem selecionada?'
+          : 'Apagar as ' + ids.length + ' mensagens selecionadas?')) return;
+      ocupado(btnSelecionadas, api('apagar_mensagens_celula', {
+        mensagem_ids: ids
+      })).then(function () {
+        invalidarCache('ler_mensagem_celula');
+        aviso(ids.length === 1 ? 'Mensagem apagada.' : 'Mensagens apagadas.');
+        if (recarregar) recarregar();
+      }).catch(erro);
+    };
+  }
 }
 function telaEditarMensagem(m, recarregar) {
   tela(
@@ -1545,9 +1605,15 @@ function telaEditarMensagem(m, recarregar) {
   );
   ligarVoltar(recarregar);
   document.getElementById('btn-salvar').onclick = function () {
+    var texto = valor('texto-editar');
+    if (!texto && !m.pdf_url && !m.pdf_id && !m.pdf_nome) {
+      aviso('Escreva a mensagem ou apague a mensagem.');
+      return;
+    }
     ocupado(this, api('editar_mensagem_celula', {
-      mensagem_id: m.id, texto: valor('texto-editar')
+      mensagem_id: m.id, texto: texto
     })).then(function () {
+      invalidarCache('ler_mensagem_celula');
       aviso('Mensagem atualizada.');
       if (recarregar) recarregar();
     }).catch(erro);
@@ -1608,6 +1674,7 @@ function telaPostarPalavra(c) {
         celula_id: c.id, texto: texto,
         pdf_base64: pdfBase64 || '', pdf_nome: pdfNome || ''
       })).then(function () {
+        invalidarCache('ler_mensagem_celula');
         aviso('Palavra postada.');
         telaCelulas();
       }).catch(erro);
@@ -1805,8 +1872,36 @@ function telaFluxoCaixa() {
 }
 
 /* ---------- abertura ---------- */
+/* Atualizacao sozinha no iPhone: confere ao abrir e ao voltar para o
+   aplicativo; versao nova assume (skipWaiting/clients.claim no sw.js)
+   e a pagina recarrega uma vez, sem perder a sessao (localStorage). */
 if ('serviceWorker' in navigator) {
-  navigator.serviceWorker.register('sw.js').catch(function () {});
+  var tinhaControlador = !!navigator.serviceWorker.controller;
+  var recarregando = false;
+  navigator.serviceWorker.addEventListener('controllerchange', function () {
+    if (!tinhaControlador || recarregando) return;
+    if (sessionStorage.getItem('gc_atualizou')) return;
+    sessionStorage.setItem('gc_atualizou', '1');
+    recarregando = true;
+    location.reload();
+  });
+  navigator.serviceWorker.register('sw.js').then(function (registro) {
+    function conferir() { registro.update().catch(function () {}); }
+    conferir();
+    document.addEventListener('visibilitychange', function () {
+      if (!document.hidden) conferir();
+    });
+    window.addEventListener('focus', conferir);
+    window.addEventListener('pageshow', conferir);
+    registro.addEventListener('updatefound', function () {
+      var novo = registro.installing;
+      if (!novo) return;
+      novo.addEventListener('statechange', function () {
+        if (novo.state === 'installed' && navigator.serviceWorker.controller)
+          novo.postMessage({ tipo: 'pular-espera' });
+      });
+    });
+  }).catch(function () {});
 }
 if (estado.token && estado.usuario) telaPainel();
 else telaInicial();
