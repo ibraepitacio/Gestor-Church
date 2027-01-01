@@ -137,8 +137,8 @@ function publicoUsuario_(u, comDocumentos) {
     nascimento: u.nascimento, endereco: u.endereco, endereco_rua: u.endereco_rua || '',
     endereco_numero: u.endereco_numero || '', endereco_complemento: u.endereco_complemento || '',
     funcao: u.funcao, atividade: u.atividade, papel: u.papel, foto_url: u.foto_url };
-  // CPF/RG so para o proprio usuario (cadastro/entrar/meu perfil), nunca na
-  // lista geral de membros nem na carteirinha.
+  // CPF/RG so para o proprio usuario (cadastro/entrar/meu perfil) e para o
+  // administrador na tela Membros; nunca para outros membros nem na carteirinha.
   if (comDocumentos) { o.cpf = u.cpf || ''; o.rg = u.rg || ''; }
   return o;
 }
@@ -263,6 +263,14 @@ function cadastrarMembro_(d) {
   var ig = achar_('Igrejas', 'codigo_convite', String(d.codigo_convite || '').trim());
   if (!ig) return erro_('Codigo de convite nao confere.');
   if (!d.nome || !d.email || !d.senha) return erro_('Preencha nome, e-mail e senha.');
+  // CPF e RG tambem no cadastro do membro (app novo exige os dois). Se
+  // vierem, tem que vir certos; cadastro antigo sem eles completa depois
+  // em Meus dados (salvar_documentos), sem travar quem usa versao antiga.
+  var cpfMembro = String(d.cpf || '').replace(/[^0-9]/g, '');
+  if (cpfMembro && cpfMembro.length !== 11)
+    return erro_('Digite o CPF com 11 numeros.');
+  if (d.rg !== undefined && d.rg !== null && String(d.rg).trim() === '' && cpfMembro)
+    return erro_('Digite o RG.');
   if (achar_('Usuarios', 'email', d.email)) return erro_('Ja existe cadastro com este e-mail. Use Entrar.');
   var u = criarUsuario_(ig.id, d, 'membro');
   return { ok: true, token: novaSessao_(u.id), usuario: publicoUsuario_(u, true),
@@ -361,6 +369,20 @@ function salvarFoto_(u, d) {
     { foto_url: 'data:image/jpeg;base64,' + base64 });
   var atualizado = achar_('Usuarios', 'id', u.id);
   return { ok: true, mensagem: 'Foto salva.',
+           usuario: publicoUsuario_(atualizado, true) };
+}
+
+// ---------- documentos do proprio usuario (CPF e RG) ----------
+// Quem se cadastrou antes de o cadastro pedir CPF/RG completa ou corrige
+// em Meus dados. Cada um salva so os proprios documentos.
+function salvarDocumentos_(u, d) {
+  var cpf = String(d.cpf || '').replace(/[^0-9]/g, '');
+  var rg = String(d.rg || '').trim();
+  if (cpf.length !== 11) return erro_('Digite o CPF com 11 numeros.');
+  if (!rg) return erro_('Digite o RG.');
+  atualizar_('Usuarios', u._linha, { cpf: cpf, rg: rg });
+  var atualizado = achar_('Usuarios', 'id', u.id);
+  return { ok: true, mensagem: 'CPF e RG salvos.',
            usuario: publicoUsuario_(atualizado, true) };
 }
 
@@ -758,7 +780,8 @@ function doPost(e) {
       if (!ehGestor_(u) && u.funcao !== 'pastor') return json_(erro_('Lista de membros e do administrador.'));
       var membros = linhas_('Usuarios').filter(function (m) { return ids.indexOf(m.igreja_id) >= 0; });
       if (u.papel === 'administrador')
-        return json_({ ok: true, membros: membros.map(function (m) { return publicoUsuario_(m); }) });
+        // Administrador ve tambem CPF/RG na tela Membros.
+        return json_({ ok: true, membros: membros.map(function (m) { return publicoUsuario_(m, true); }) });
       return json_({ ok: true, membros: membros.map(function (m) {
         return { id: m.id, nome: m.nome, funcao: m.funcao };
       }) });
@@ -782,8 +805,19 @@ function doPost(e) {
       var alvo = achar_('Usuarios', 'id', d.membro_id);
       if (!alvo || ids.indexOf(alvo.igreja_id) < 0) return json_(erro_('Membro nao encontrado.'));
       if (['administrador','auxiliar','membro'].indexOf(d.papel) < 0) return json_(erro_('Papel invalido.'));
+      // Nunca deixar a igreja sem administrador: nao rebaixa o ultimo.
+      if (alvo.papel === 'administrador' && d.papel !== 'administrador') {
+        var administradores = linhas_('Usuarios').filter(function (m) {
+          return m.igreja_id === alvo.igreja_id && m.papel === 'administrador';
+        }).length;
+        if (administradores <= 1)
+          return json_(erro_('Nao e possivel retirar o ultimo administrador da igreja. ' +
+                             'Torne outra pessoa administradora antes.'));
+      }
       atualizar_('Usuarios', alvo._linha, { papel: d.papel, funcao: d.funcao || alvo.funcao });
-      return json_({ ok: true });
+      var atualizado = achar_('Usuarios', 'id', alvo.id);
+      // Documentos so voltam se o alvo for o proprio administrador logado.
+      return json_({ ok: true, usuario: publicoUsuario_(atualizado, alvo.id === u.id) });
     }
     if (acao === 'lancar') return json_(lancar_(u, d));
     if (acao === 'fluxo_caixa') return json_(fluxoCaixa_(u, d));
@@ -850,6 +884,7 @@ function doPost(e) {
         return ids.indexOf(s.igreja_id) >= 0; }) });
     }
     if (acao === 'salvar_foto') return json_(salvarFoto_(u, d));
+    if (acao === 'salvar_documentos') return json_(salvarDocumentos_(u, d));
     if (acao === 'emitir_carteirinha') return json_(emitirCarteirinha_(u, d));
     if (acao === 'minha_carteirinha') return json_(minhaCarteirinha_(u));
     return json_(erro_('Acao desconhecida: ' + acao));
