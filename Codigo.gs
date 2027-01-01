@@ -49,6 +49,26 @@ var ABAS = {
 var SS_CACHE_ = null;
 var ABAS_PRONTAS_ = false;
 var CACHE_LINHAS_ = {};
+// Rapidez (v1.5.0): CacheService guarda a versao dos dados e o painel
+// completo pronto por usuario. Toda gravacao sobe a versao, entao leitura
+// repetida nao volta a ler a planilha inteira nem fica desatualizada.
+function cacheScript_() {
+  try { return CacheService.getScriptCache(); } catch (e) { return null; }
+}
+function versaoDados_() {
+  var c = cacheScript_();
+  var v = c ? c.get('gc_versao_dados') : null;
+  if (!v) {
+    v = String(Date.now());
+    if (c) c.put('gc_versao_dados', v, 21600);
+  }
+  return v;
+}
+function invalidarCache_() {
+  var c = cacheScript_();
+  if (c) c.put('gc_versao_dados', String(Date.now()) + '_' +
+               Math.floor(Math.random() * 1000000), 21600);
+}
 function planilha_() {
   if (SS_CACHE_) return SS_CACHE_;
   var props = PropertiesService.getScriptProperties();
@@ -56,6 +76,10 @@ function planilha_() {
   var ss = id ? SpreadsheetApp.openById(id) : SpreadsheetApp.create('Gestor Church - Banco de dados');
   if (!id) props.setProperty('PLANILHA_ID', ss.getId());
   SS_CACHE_ = ss;
+  // Conferir os cabecalhos das 11 abas a cada chamada era um dos gargalos:
+  // confere uma vez e lembra por 6 horas no CacheService.
+  var cacheCab = cacheScript_();
+  if (id && cacheCab && cacheCab.get('gc_cabecalhos_v150')) ABAS_PRONTAS_ = true;
   if (!ABAS_PRONTAS_) {
     ABAS_PRONTAS_ = true;
     Object.keys(ABAS).forEach(function (nome) {
@@ -70,6 +94,7 @@ function planilha_() {
     });
     var padrao = ss.getSheetByName('Página1') || ss.getSheetByName('Sheet1');
     if (padrao && ss.getSheets().length > 1) ss.deleteSheet(padrao);
+    if (cacheCab) cacheCab.put('gc_cabecalhos_v150', '1', 21600);
   }
   return ss;
 }
@@ -90,6 +115,7 @@ function linhas_(nome) {
 function inserir_(nome, obj) {
   aba_(nome).appendRow(ABAS[nome].map(function (c) { return obj[c] === undefined ? '' : obj[c]; }));
   delete CACHE_LINHAS_[nome];
+  invalidarCache_();
   return obj;
 }
 function atualizar_(nome, linha, obj) {
@@ -101,6 +127,7 @@ function atualizar_(nome, linha, obj) {
   });
   faixa.setValues([valores]);
   delete CACHE_LINHAS_[nome];
+  invalidarCache_();
 }
 function achar_(nome, campo, valor) {
   var ls = linhas_(nome);
@@ -164,9 +191,29 @@ function novaSessao_(usuarioId) {
 }
 function usuarioDaSessao_(token) {
   if (!token) return null;
+  // Sessao em CacheService (sem sal/hash da senha): evita reler as abas
+  // Sessoes e Usuarios inteiras a cada chamada. Qualquer gravacao sobe
+  // a versao dos dados e invalida esta copia junto.
+  var cache = cacheScript_();
+  var chave = 'gc_sessao_' + hash_('', token).slice(0, 24) + '_' + versaoDados_();
+  if (cache) {
+    var guardado = cache.get(chave);
+    if (guardado) {
+      try { return JSON.parse(guardado); } catch (e) { /* reler */ }
+    }
+  }
   var s = achar_('Sessoes', 'token', token);
   if (!s || new Date(s.expira_em).getTime() < Date.now()) return null;
-  return achar_('Usuarios', 'id', s.usuario_id);
+  var u = achar_('Usuarios', 'id', s.usuario_id);
+  if (u && cache) {
+    var copia = {};
+    Object.keys(u).forEach(function (k) {
+      if (k !== 'sal' && k !== 'senha_hash') copia[k] = u[k];
+    });
+    var texto = JSON.stringify(copia);
+    if (texto.length < 90000) cache.put(chave, texto, 300);
+  }
+  return u;
 }
 function publicoUsuario_(u, comDocumentos, semFoto) {
   if (!u) return null;
@@ -1049,6 +1096,7 @@ function apagarMensagemCelula_(u, d) {
   }
   aba_('MensagensCelula').deleteRow(m._linha);
   delete CACHE_LINHAS_['MensagensCelula'];
+  invalidarCache_();
   return { ok: true, mensagens: mensagensDaCelula_(m.celula_id) };
 }
 // Apagar varias mensagens de uma vez (caixas de selecao + "Selecionar
@@ -1082,6 +1130,7 @@ function apagarMensagensCelula_(u, d) {
   var aba = aba_('MensagensCelula');
   linhas.forEach(function (linha) { aba.deleteRow(linha); });
   delete CACHE_LINHAS_['MensagensCelula'];
+  invalidarCache_();
   return { ok: true, apagadas: linhas.length,
            mensagens: celulaId ? mensagensDaCelula_(celulaId) : [] };
 }
@@ -1092,6 +1141,119 @@ function lerMensagemCelula_(u, d) {
     return erro_('A mensagem da celula e so para o lider e o vice-lider.');
   return { ok: true, celula: publicoCelula_(u, c),
            mensagens: mensagensDaCelula_(c.id, false, true) };
+}
+
+
+// ---------- listas reutilizaveis + painel completo (v1.5.0) ----------
+// Uma chamada so traz tudo que o painel e as abas precisam. Antes cada
+// aba era uma chamada separada ao Apps Script (partida fria + reler
+// Sessoes/Usuarios/Igrejas e a aba inteira, com base64 junto).
+function perfil_(u) {
+  var ig = achar_('Igrejas', 'id', u.igreja_id);
+  return { ok: true, usuario: publicoUsuario_(u, true),
+           igreja: publicoIgreja_(ig, ehGestor_(u)) };
+}
+function igrejas_(u) {
+  var lista = igrejasDoUsuario_(u);
+  return { ok: true,
+    igrejas: lista.map(function (x) { return publicoIgreja_(x, ehGestor_(u)); }),
+    tem_filial: lista.length > 1 };
+}
+function membros_(u, ids) {
+  if (!ehGestor_(u) && !ehPastor_(u))
+    return erro_('Lista de membros e do administrador.');
+  var membros = linhas_('Usuarios').filter(function (m) {
+    return ids.indexOf(m.igreja_id) >= 0;
+  });
+  if (u.papel === 'administrador')
+    return { ok: true, membros: membros.map(function (m) {
+      return publicoUsuario_(m, true, true);
+    }) };
+  return { ok: true, membros: membros.map(function (m) {
+    return { id: m.id, nome: m.nome, funcao: m.funcao };
+  }) };
+}
+function aniversariantes_(u, ids, d) {
+  var mes = Number((d && d.mes) || (new Date().getMonth() + 1));
+  var aniv = linhas_('Usuarios').filter(function (m) {
+    return ids.indexOf(m.igreja_id) >= 0 && m.nascimento &&
+           Number(String(m.nascimento).slice(5, 7)) === mes;
+  }).map(function (m) {
+    return { nome: m.nome, dia: Number(String(m.nascimento).slice(8, 10)),
+             nascimento: String(m.nascimento).slice(0, 10) };
+  }).sort(function (a, b) { return a.dia - b.dia; });
+  return { ok: true, aniversariantes: aniv };
+}
+function avisos_(ids) {
+  var avisos = linhas_('Avisos').filter(function (a) {
+      return ids.indexOf(a.igreja_id) >= 0;
+    })
+    .sort(function (a, b) { return String(a.criado_em) < String(b.criado_em) ? 1 : -1; })
+    .slice(0, 50)
+    .map(function (a) {
+      return { id: a.id, igreja_id: a.igreja_id, titulo: a.titulo || '',
+               texto: a.texto || '', imagem: a.imagem || '',
+               autor: a.autor, criado_em: a.criado_em };
+    });
+  return { ok: true, avisos: avisos };
+}
+function celulas_(u, ids) {
+  return { ok: true, celulas: deduplicarCelulas_(
+    linhas_('Celulas').filter(function (c) {
+      return ids.indexOf(c.igreja_id) >= 0;
+    })).map(function (c) { return publicoCelula_(u, c); }) };
+}
+function textos_(u, ids) {
+  var textos = {};
+  linhas_('Textos').forEach(function (t) {
+    if (t.chave === 'documentos' && !ehGestor_(u)) return;
+    if (ids.indexOf(t.igreja_id) >= 0) textos[t.chave] = t.texto;
+  });
+  return { ok: true, textos: textos };
+}
+function painelCompleto_(u, d) {
+  var agora = new Date();
+  var mes = Number((d && d.mes) || (agora.getMonth() + 1));
+  var ano = Number((d && d.ano) || agora.getFullYear());
+  var chave = 'gc_painel_' + versaoDados_() + '_' + u.id + '_' + ano + '_' + mes;
+  var cache = cacheScript_();
+  if (cache) {
+    var pronto = cache.get(chave);
+    if (pronto) {
+      try { return JSON.parse(pronto); } catch (e) { /* monta de novo */ }
+    }
+  }
+  var ids = idsAlcancaveis_(u);
+  var celulas = celulas_(u, ids);
+  // Mensagens de todas as celulas que a pessoa pode ver, numa leitura so
+  // da aba MensagensCelula (sem garantirPdf: isso fica para a leitura
+  // direta, para nao chamar o Drive no pre-carregamento).
+  var mensagens = {};
+  celulas.celulas.forEach(function (c) {
+    if (ehGestor_(u) || c.pode_ver_mensagem)
+      mensagens[c.id] = { ok: true, celula: c,
+                          mensagens: mensagensDaCelula_(c.id) };
+  });
+  var resultado = { ok: true,
+    perfil: perfil_(u),
+    avisos: avisos_(ids),
+    celulas: celulas,
+    textos: textos_(u, ids),
+    aniversariantes: aniversariantes_(u, ids, { mes: mes }),
+    historico: historicoDizimo_(u, {}),
+    carteirinha: minhaCarteirinha_(u),
+    membros: (ehGestor_(u) || ehPastor_(u)) ? membros_(u, ids) : null,
+    igrejas: igrejas_(u),
+    fluxo: ehFinanceiro_(u) ? fluxoCaixa_(u, { mes: mes, ano: ano }) : null,
+    relatorio: ehFinanceiro_(u) ? relatorioMes_(u, { mes: mes, ano: ano }) : null,
+    mensagens_por_celula: mensagens };
+  if (cache) {
+    var texto = JSON.stringify(resultado);
+    // CacheService aceita ate ~100 KB por chave; painel com foto/logo/
+    // imagem de aviso em base64 pode passar disso e ai so nao guarda.
+    if (texto.length < 90000) cache.put(chave, texto, 300);
+  }
+  return resultado;
 }
 
 // ---------- rotas ----------
@@ -1119,31 +1281,14 @@ function doPost(e) {
 
     var u = usuarioDaSessao_(corpo.token);
     if (!u) return json_(erro_('Sessao vencida. Entre de novo.'));
+    // Painel completo antes de idsAlcancaveis_: no acerto de cache nao
+    // le planilha nenhuma.
+    if (acao === 'painel_completo') return json_(painelCompleto_(u, d));
     var ids = idsAlcancaveis_(u);
 
-    if (acao === 'meu_perfil') {
-      var ig = achar_('Igrejas', 'id', u.igreja_id);
-      return json_({ ok: true, usuario: publicoUsuario_(u, true), igreja: publicoIgreja_(ig, ehGestor_(u)) });
-    }
-    if (acao === 'listar_igrejas') {
-      var lista = igrejasDoUsuario_(u);
-      return json_({ ok: true, igrejas: lista.map(function (x) { return publicoIgreja_(x, ehGestor_(u)); }),
-                     tem_filial: lista.length > 1 });
-    }
-    if (acao === 'listar_membros') {
-      // Tela Membros completa (telefone, e-mail, papel) so do administrador.
-      // Auxiliar/pastor recebe so o minimo para os seletores internos
-      // (lider/vice-lider da celula): id, nome e funcao, sem dados pessoais.
-      if (!ehGestor_(u) && !ehPastor_(u)) return json_(erro_('Lista de membros e do administrador.'));
-      var membros = linhas_('Usuarios').filter(function (m) { return ids.indexOf(m.igreja_id) >= 0; });
-      if (u.papel === 'administrador')
-        // Administrador ve tambem CPF/RG na tela Membros.
-        // Sem a foto base64 de todo mundo: a lista abre leve e rapida.
-        return json_({ ok: true, membros: membros.map(function (m) { return publicoUsuario_(m, true, true); }) });
-      return json_({ ok: true, membros: membros.map(function (m) {
-        return { id: m.id, nome: m.nome, funcao: m.funcao };
-      }) });
-    }
+    if (acao === 'meu_perfil') return json_(perfil_(u));
+    if (acao === 'listar_igrejas') return json_(igrejas_(u));
+    if (acao === 'listar_membros') return json_(membros_(u, ids));
     if (acao === 'atualizar_igreja') {
       if (u.papel !== 'administrador') return json_(erro_('So o administrador altera a igreja.'));
       var minha = achar_('Igrejas', 'id', u.igreja_id);
@@ -1201,28 +1346,8 @@ function doPost(e) {
     if (acao === 'fluxo_caixa') return json_(fluxoCaixa_(u, d));
     if (acao === 'relatorio_mes') return json_(relatorioMes_(u, d));
     if (acao === 'historico_dizimo') return json_(historicoDizimo_(u, d));
-    if (acao === 'aniversariantes') {
-      var mes = Number(d.mes || (new Date().getMonth() + 1));
-      var aniv = linhas_('Usuarios').filter(function (m) {
-        return ids.indexOf(m.igreja_id) >= 0 && m.nascimento &&
-               Number(String(m.nascimento).slice(5, 7)) === mes;
-      }).map(function (m) {
-        return { nome: m.nome, dia: Number(String(m.nascimento).slice(8, 10)),
-                 nascimento: String(m.nascimento).slice(0, 10) };
-      }).sort(function (a, b) { return a.dia - b.dia; });
-      return json_({ ok: true, aniversariantes: aniv });
-    }
-    if (acao === 'listar_avisos') {
-      var avisos = linhas_('Avisos').filter(function (a) { return ids.indexOf(a.igreja_id) >= 0; })
-        .sort(function (a, b) { return String(a.criado_em) < String(b.criado_em) ? 1 : -1; })
-        .slice(0, 50)
-        .map(function (a) {
-          return { id: a.id, igreja_id: a.igreja_id, titulo: a.titulo || '',
-                   texto: a.texto || '', imagem: a.imagem || '',
-                   autor: a.autor, criado_em: a.criado_em };
-        });
-      return json_({ ok: true, avisos: avisos });
-    }
+    if (acao === 'aniversariantes') return json_(aniversariantes_(u, ids, d));
+    if (acao === 'listar_avisos') return json_(avisos_(ids));
     if (acao === 'postar_aviso') {
       // Postagem estilo Facebook: texto, imagem ou os dois, sem titulo.
       if (!ehGestor_(u)) return json_(erro_('So gestores/auxiliares postam avisos.'));
@@ -1243,13 +1368,7 @@ function doPost(e) {
       inserir_('Avisos', novoAviso);
       return json_({ ok: true, aviso: novoAviso });
     }
-    if (acao === 'listar_celulas') {
-      // Sem a mensagem: ela so sai em ler_mensagem_celula, com permissao.
-      return json_({ ok: true, celulas: deduplicarCelulas_(
-        linhas_('Celulas').filter(function (c) {
-          return ids.indexOf(c.igreja_id) >= 0;
-        })).map(function (c) { return publicoCelula_(u, c); }) });
-    }
+    if (acao === 'listar_celulas') return json_(celulas_(u, ids));
     if (acao === 'cadastrar_celula') return json_(cadastrarCelula_(u, d));
     if (acao === 'atualizar_celula') return json_(atualizarCelula_(u, d));
     if (acao === 'postar_mensagem_celula') return json_(postarMensagemCelula_(u, d));
@@ -1257,15 +1376,7 @@ function doPost(e) {
     if (acao === 'editar_mensagem_celula') return json_(editarMensagemCelula_(u, d));
     if (acao === 'apagar_mensagem_celula') return json_(apagarMensagemCelula_(u, d));
     if (acao === 'apagar_mensagens_celula') return json_(apagarMensagensCelula_(u, d));
-    if (acao === 'ler_textos') { // visao, missao, historia, documentos (estatuto/ata como texto/link)
-      var textos = {};
-      linhas_('Textos').forEach(function (t) {
-        // Documentos (estatuto/ata) so para a gestao; membro le visao/missao/historia.
-        if (t.chave === 'documentos' && !ehGestor_(u)) return;
-        if (ids.indexOf(t.igreja_id) >= 0) textos[t.chave] = t.texto;
-      });
-      return json_({ ok: true, textos: textos });
-    }
+    if (acao === 'ler_textos') return json_(textos_(u, ids));
     if (acao === 'salvar_texto') {
       // Nossa Historia: so o administrador posta/edita.
       if (d.chave === 'historia' && u.papel !== 'administrador')
