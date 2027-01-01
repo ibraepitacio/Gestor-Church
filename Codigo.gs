@@ -786,9 +786,17 @@ function mensagensDaCelula_(celulaId, soEsta) {
   }).sort(function (a, b) {
     return String(a.criado_em) < String(b.criado_em) ? 1 : -1;
   }).map(function (m) {
-    return { id: m.id, celula_id: m.celula_id, texto: m.texto,
-             autor: m.autor, criado_em: String(m.criado_em),
-             pdf_nome: m.pdf_nome || '', pdf_url: m.pdf_url || '',
+    // Nunca devolver UUID/id como se fosse texto, autor ou nome de PDF
+    // (linhas antigas/divergentes ja mostraram o id no Historico).
+    var limpo = function (v) {
+      var t = String(v || '').trim();
+      return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(t) ? '' : t;
+    };
+    var criado = String(m.criado_em || '');
+    if (!/^\d{4}-\d{2}-\d{2}/.test(criado)) criado = '';
+    return { id: m.id, celula_id: m.celula_id, texto: limpo(m.texto),
+             autor: limpo(m.autor), criado_em: criado,
+             pdf_nome: limpo(m.pdf_nome), pdf_url: m.pdf_url || '',
              pdf_tamanho: Number(m.pdf_tamanho) || 0 };
   });
 }
@@ -913,12 +921,23 @@ function atualizarCelula_(u, d) {
 // aberto para quem tem o link (senao o lider nao abriria sem a conta
 // Google do dono), mas o link so sai do servidor em ler_mensagem_celula,
 // depois de conferir que quem pede e gestor ou lider/vice da celula.
-// Primeira postagem com PDF pode pedir autorizacao do Drive na implantacao.
+// Requer o escopo completo auth/drive (appsscript.json) + autorizarDrive()
+// executada uma vez no editor; o DriveApp basico nao funciona com drive.file.
 var LIMITE_PDF_CELULA_BYTES = 10 * 1024 * 1024; // 10 MB
 function pastaDrive_(nome, pai) {
   var achadas = (pai || DriveApp).getFoldersByName(nome);
   return achadas.hasNext() ? achadas.next()
     : (pai ? pai.createFolder(nome) : DriveApp.createFolder(nome));
+}
+// Executar UMA vez no editor (Executar > autorizarDrive) depois de colar
+// o appsscript.json com os oauthScopes: o Google pede o consentimento
+// completo, incluindo o escopo drive, e esta funcao cria as pastas de
+// verdade. Sem isso, autorizar so DriveApp.getRootFolder concede escopo
+// menor (leitura) e postar PDF falha em DriveApp.createFolder.
+function autorizarDrive() {
+  var pasta = pastaDrive_('Mensagens da celula', pastaDrive_('Gestor Church'));
+  Logger.log('Drive autorizado. Pasta pronta: Gestor Church/Mensagens da celula (' + pasta.getId() + ')');
+  return pasta.getId();
 }
 function guardarPdfCelula_(base64, nomeArquivo) {
   var limpo = String(base64 || '').replace(/\s/g, '');
@@ -1003,6 +1022,40 @@ function apagarMensagemCelula_(u, d) {
   aba_('MensagensCelula').deleteRow(m._linha);
   delete CACHE_LINHAS_['MensagensCelula'];
   return { ok: true, mensagens: mensagensDaCelula_(m.celula_id) };
+}
+// Apagar varias mensagens de uma vez (caixas de selecao + "Selecionar
+// todas"): so o administrador. Apaga as linhas e manda os PDFs para a
+// lixeira do Drive. Id desconhecido ou de outra igreja e ignorado.
+function apagarMensagensCelula_(u, d) {
+  if (u.papel !== 'administrador')
+    return erro_('Só o administrador apaga as mensagens da célula.');
+  var ids = d.mensagem_ids || d.ids || [];
+  if (!Array.isArray(ids) || !ids.length)
+    return erro_('Selecione ao menos uma mensagem.');
+  if (ids.length > 500) return erro_('Selecione no máximo 500 mensagens.');
+  var alcancaveis = idsAlcancaveis_(u);
+  var linhas = [], celulaId = '', vistos = {};
+  ids.forEach(function (id) {
+    id = String(id || '');
+    if (!id || vistos[id]) return;
+    vistos[id] = true;
+    var m = achar_('MensagensCelula', 'id', id);
+    if (!m || alcancaveis.indexOf(m.igreja_id) < 0) return;
+    if (!celulaId) celulaId = m.celula_id;
+    if (m.pdf_id) {
+      try { DriveApp.getFileById(String(m.pdf_id)).setTrashed(true); }
+      catch (e) { /* PDF ja fora do Drive: apagar a mensagem mesmo assim */ }
+    }
+    linhas.push(m._linha);
+  });
+  if (!linhas.length) return erro_('Mensagem não encontrada.');
+  // De baixo para cima, para o numero das linhas nao mudar no caminho.
+  linhas.sort(function (a, b) { return b - a; });
+  var aba = aba_('MensagensCelula');
+  linhas.forEach(function (linha) { aba.deleteRow(linha); });
+  delete CACHE_LINHAS_['MensagensCelula'];
+  return { ok: true, apagadas: linhas.length,
+           mensagens: celulaId ? mensagensDaCelula_(celulaId) : [] };
 }
 function lerMensagemCelula_(u, d) {
   var c = celulaAlcancavel_(u, d.celula_id);
@@ -1175,6 +1228,7 @@ function doPost(e) {
     if (acao === 'ler_mensagem_celula') return json_(lerMensagemCelula_(u, d));
     if (acao === 'editar_mensagem_celula') return json_(editarMensagemCelula_(u, d));
     if (acao === 'apagar_mensagem_celula') return json_(apagarMensagemCelula_(u, d));
+    if (acao === 'apagar_mensagens_celula') return json_(apagarMensagensCelula_(u, d));
     if (acao === 'ler_textos') { // visao, missao, historia, documentos (estatuto/ata como texto/link)
       var textos = {};
       linhas_('Textos').forEach(function (t) {
