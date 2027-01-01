@@ -174,6 +174,10 @@ function publicoIgreja_(ig, comCodigos) {
   return o;
 }
 function ehGestor_(u) { return u && (u.papel === 'administrador' || u.papel === 'auxiliar'); }
+// Funcoes eclesiasticas (inclui Pastora). Quem preenche/altera e so o
+// administrador: cadastro de membro entra como 'membro'.
+var FUNCOES_ECLESIASTICAS_ = ['pastor','pastora','presbitero','diacono/diaconisa','missionario','membro'];
+function ehPastor_(u) { return u && (u.funcao === 'pastor' || u.funcao === 'pastora'); }
 function ehFinanceiro_(u) { return ehGestor_(u); } // administrador e auxiliar (tesoureiro/gestor financeiro)
 // Pastor sem acesso administrativo (2o pastor, pastor de celula) tem papel
 // 'membro' com funcao 'pastor': nao ve financas, como ditado.
@@ -218,7 +222,9 @@ function criarUsuario_(igrejaId, d, papel) {
   var sal = uid_();
   var u = { id: uid_(), igreja_id: igrejaId, nome: d.nome || '', telefone: d.telefone || '',
     email: String(d.email || '').trim().toLowerCase(), nascimento: d.nascimento || '',
-    endereco: montarEndereco_(d), funcao: d.funcao || 'membro', atividade: d.atividade || '',
+    endereco: montarEndereco_(d),
+    funcao: FUNCOES_ECLESIASTICAS_.indexOf(d.funcao) >= 0 ? d.funcao : 'membro',
+    atividade: d.atividade || '',
     papel: papel, sal: sal, senha_hash: hash_(sal, String(d.senha || '')),
     foto_url: '', // foto entra depois, pela acao salvar_foto
     criado_em: agoraISO_(),
@@ -262,7 +268,7 @@ function cadastrarIgreja_(d) {
     codigo_convite: codigoCurto_('CONVITE'), numero_aviso_pix: ig.numero_aviso_pix || '',
     criado_em: agoraISO_() };
   inserir_('Igrejas', igreja);
-  pastor.funcao = pastor.funcao || 'pastor';
+  if (pastor.funcao !== 'pastor' && pastor.funcao !== 'pastora') pastor.funcao = 'pastor';
   var u = criarUsuario_(igreja.id, pastor, 'administrador');
   return { ok: true, token: novaSessao_(u.id), usuario: publicoUsuario_(u, true),
            igreja: publicoIgreja_(igreja, true) };
@@ -302,6 +308,7 @@ function cadastrarMembro_(d) {
   if (d.rg !== undefined && d.rg !== null && String(d.rg).trim() === '' && cpfMembro)
     return erro_('Digite o RG.');
   if (achar_('Usuarios', 'email', d.email)) return erro_('Ja existe cadastro com este e-mail. Use Entrar.');
+  d.funcao = 'membro'; // funcao eclesiastica so o administrador define depois
   var u = criarUsuario_(ig.id, d, 'membro');
   return { ok: true, token: novaSessao_(u.id), usuario: publicoUsuario_(u, true),
            igreja: publicoIgreja_(ig, false) };
@@ -418,8 +425,9 @@ function salvarDocumentos_(u, d) {
 
 // ---------- meus dados editaveis ----------
 // Cada um edita so os proprios dados (nome, telefone, e-mail, nascimento,
-// endereco com CEP, funcao, atividade, CPF e RG). Permissao/papel NAO muda
-// aqui: continua so do administrador, em definir_papel.
+// endereco com CEP, atividade, CPF e RG). Permissao/papel NAO muda aqui:
+// continua so do administrador, em definir_papel. Funcao eclesiastica idem:
+// so muda se quem salva for o administrador; para os demais e ignorada.
 function salvarMeusDados_(u, d) {
   var nome = String(d.nome || '').trim();
   if (!nome) return erro_('Digite o nome.');
@@ -434,12 +442,12 @@ function salvarMeusDados_(u, d) {
   }
   var cpf = String(d.cpf || '').replace(/[^0-9]/g, '');
   if (cpf && cpf.length !== 11) return erro_('Digite o CPF com 11 numeros.');
-  var funcoes = ['pastor','presbitero','diacono/diaconisa','missionario','membro'];
   var atividades = ['louvor','midia','recepcao','criancas','intercessao',
                     'jovens','limpeza','cozinha','seguranca','secretaria','tesouraria'];
   var campos = { nome: nome, telefone: telefone, email: email || u.email,
     nascimento: String(d.nascimento || ''),
-    funcao: funcoes.indexOf(d.funcao) >= 0 ? d.funcao : u.funcao,
+    funcao: (u.papel === 'administrador' &&
+             FUNCOES_ECLESIASTICAS_.indexOf(d.funcao) >= 0) ? d.funcao : u.funcao,
     atividade: atividades.indexOf(d.atividade) >= 0 ? d.atividade : (u.atividade || ''),
     cpf: cpf, rg: String(d.rg || '').trim() };
   var partes = partesEndereco_(d);
@@ -698,7 +706,7 @@ function publicoCelula_(u, c) {
     horario: normalizarHorarioCelula_(c.horario),
     status: c.status, criado_em: c.criado_em,
     sou_lider_ou_vice: ehLiderCelula_(u, c),
-    pode_editar: ehGestor_(u) || (u && u.funcao === 'pastor')
+    pode_editar: ehGestor_(u) || ehPastor_(u)
       || ehLiderCelula_(u, c),
     pode_ver_mensagem: pode,
     tem_mensagem: pode && mensagensDaCelula_(c.id).length > 0 };
@@ -755,7 +763,7 @@ function dadosCelula_(u, d) {
     status: d.status || 'ativa', arquivos: d.arquivos || '' };
 }
 function cadastrarCelula_(u, d) {
-  if (!ehGestor_(u) && u.funcao !== 'pastor')
+  if (!ehGestor_(u) && !ehPastor_(u))
     return erro_('Cadastro de celula e da gestao/pastor.');
   if (!String(d.nome || '').trim()) return erro_('Informe o nome da celula.');
   var dados = dadosCelula_(u, d);
@@ -775,7 +783,7 @@ function cadastrarCelula_(u, d) {
 function atualizarCelula_(u, d) {
   var c = celulaAlcancavel_(u, d.celula_id || d.id);
   if (!c) return erro_('Celula nao encontrada.');
-  var gestao = ehGestor_(u) || u.funcao === 'pastor';
+  var gestao = ehGestor_(u) || ehPastor_(u);
   // Lider e vice-lider tem autorizacao de edicao da celula deles.
   if (!gestao && !ehLiderCelula_(u, c))
     return erro_('Só o gestor, o líder e o vice-líder editam esta célula.');
@@ -909,7 +917,7 @@ function doPost(e) {
       // Tela Membros completa (telefone, e-mail, papel) so do administrador.
       // Auxiliar/pastor recebe so o minimo para os seletores internos
       // (lider/vice-lider da celula): id, nome e funcao, sem dados pessoais.
-      if (!ehGestor_(u) && u.funcao !== 'pastor') return json_(erro_('Lista de membros e do administrador.'));
+      if (!ehGestor_(u) && !ehPastor_(u)) return json_(erro_('Lista de membros e do administrador.'));
       var membros = linhas_('Usuarios').filter(function (m) { return ids.indexOf(m.igreja_id) >= 0; });
       if (u.papel === 'administrador')
         // Administrador ve tambem CPF/RG na tela Membros.
@@ -948,10 +956,20 @@ function doPost(e) {
           return json_(erro_('Nao e possivel retirar o ultimo administrador da igreja. ' +
                              'Torne outra pessoa administradora antes.'));
       }
-      atualizar_('Usuarios', alvo._linha, { papel: d.papel, funcao: d.funcao || alvo.funcao });
+      atualizar_('Usuarios', alvo._linha, { papel: d.papel,
+        funcao: FUNCOES_ECLESIASTICAS_.indexOf(d.funcao) >= 0 ? d.funcao : alvo.funcao });
       var atualizado = achar_('Usuarios', 'id', alvo.id);
       // Documentos so voltam se o alvo for o proprio administrador logado.
       return json_({ ok: true, usuario: publicoUsuario_(atualizado, alvo.id === u.id) });
+    }
+    if (acao === 'definir_funcao') { // funcao eclesiastica: so o administrador
+      if (u.papel !== 'administrador') return json_(erro_('So o administrador define a funcao eclesiastica.'));
+      var alvoFuncao = achar_('Usuarios', 'id', d.membro_id);
+      if (!alvoFuncao || ids.indexOf(alvoFuncao.igreja_id) < 0) return json_(erro_('Membro nao encontrado.'));
+      if (FUNCOES_ECLESIASTICAS_.indexOf(d.funcao) < 0) return json_(erro_('Funcao invalida.'));
+      atualizar_('Usuarios', alvoFuncao._linha, { funcao: d.funcao });
+      var atualizadoFuncao = achar_('Usuarios', 'id', alvoFuncao.id);
+      return json_({ ok: true, usuario: publicoUsuario_(atualizadoFuncao, alvoFuncao.id === u.id) });
     }
     if (acao === 'lancar') return json_(lancar_(u, d));
     if (acao === 'fluxo_caixa') return json_(fluxoCaixa_(u, d));
