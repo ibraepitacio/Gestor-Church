@@ -34,7 +34,8 @@ var ABAS = {
             'endereco_rua','endereco_numero','endereco_complemento',
             'vice_lider','lider_id','vice_lider_id',
             'endereco_cep','endereco_bairro','endereco_cidade','endereco_estado'],
-  MensagensCelula: ['id','celula_id','igreja_id','texto','autor','autor_id','criado_em'],
+  MensagensCelula: ['id','celula_id','igreja_id','texto','autor','autor_id','criado_em',
+                    'pdf_nome','pdf_id','pdf_url','pdf_tamanho'],
   Textos: ['igreja_id','chave','texto','atualizado_em'],
   Carteirinhas: ['id','usuario_id','igreja_id','emitida_em','validade','assinatura','pastor_presidente'],
   Solicitacoes: ['id','igreja_id','usuario_id','texto','status','criado_em']
@@ -667,7 +668,9 @@ function mensagensDaCelula_(celulaId, soEsta) {
     return String(a.criado_em) < String(b.criado_em) ? 1 : -1;
   }).map(function (m) {
     return { id: m.id, celula_id: m.celula_id, texto: m.texto,
-             autor: m.autor, criado_em: String(m.criado_em) };
+             autor: m.autor, criado_em: String(m.criado_em),
+             pdf_nome: m.pdf_nome || '', pdf_url: m.pdf_url || '',
+             pdf_tamanho: Number(m.pdf_tamanho) || 0 };
   });
 }
 function publicoCelula_(u, c) {
@@ -686,7 +689,7 @@ function publicoCelula_(u, c) {
     pode_editar: ehGestor_(u) || (u && u.funcao === 'pastor')
       || ehLiderCelula_(u, c),
     pode_ver_mensagem: pode,
-    tem_mensagem: mensagensDaCelula_(c.id).length > 0 };
+    tem_mensagem: pode && mensagensDaCelula_(c.id).length > 0 };
   // Arquivos/mensagens antigas e ids de lideranca so para quem pode ver a
   // mensagem (gestor, lider ou vice-lider); membro comum nao recebe.
   if (pode) {
@@ -782,19 +785,67 @@ function atualizarCelula_(u, d) {
   });
   return { ok: true, celula: publicoCelula_(u, achar_('Celulas', 'id', c.id)) };
 }
+// PDF da palavra de ministracao: guardado no Drive da conta do dono do
+// servidor, na pasta "Gestor Church/Mensagens da celula". O arquivo fica
+// aberto para quem tem o link (senao o lider nao abriria sem a conta
+// Google do dono), mas o link so sai do servidor em ler_mensagem_celula,
+// depois de conferir que quem pede e gestor ou lider/vice da celula.
+// Primeira postagem com PDF pode pedir autorizacao do Drive na implantacao.
+var LIMITE_PDF_CELULA_BYTES = 10 * 1024 * 1024; // 10 MB
+function pastaDrive_(nome, pai) {
+  var achadas = (pai || DriveApp).getFoldersByName(nome);
+  return achadas.hasNext() ? achadas.next()
+    : (pai ? pai.createFolder(nome) : DriveApp.createFolder(nome));
+}
+function guardarPdfCelula_(base64, nomeArquivo) {
+  var limpo = String(base64 || '').replace(/\s/g, '');
+  if (!limpo) return { erro: 'Nenhum PDF recebido.' };
+  // Base64 cresce ~4/3: barra antes de decodificar arquivo grande demais.
+  if (limpo.length > Math.ceil(LIMITE_PDF_CELULA_BYTES * 4 / 3) + 8)
+    return { erro: 'O PDF passa de 10 MB. Envie um PDF menor.' };
+  var bytes;
+  try { bytes = Utilities.base64Decode(limpo); }
+  catch (e) { return { erro: 'Nao consegui ler o PDF enviado.' }; }
+  if (bytes.length > LIMITE_PDF_CELULA_BYTES)
+    return { erro: 'O PDF passa de 10 MB. Envie um PDF menor.' };
+  // Assinatura de PDF: %PDF
+  if (bytes.length < 5 || bytes[0] !== 37 || bytes[1] !== 80
+      || bytes[2] !== 68 || bytes[3] !== 70)
+    return { erro: 'O arquivo enviado nao e um PDF.' };
+  var nome = String(nomeArquivo || 'palavra-da-celula.pdf').trim()
+    .replace(/[\\/:*?"<>|]/g, '-').slice(0, 120) || 'palavra-da-celula.pdf';
+  if (!/\.pdf$/i.test(nome)) nome += '.pdf';
+  var pasta = pastaDrive_('Mensagens da celula', pastaDrive_('Gestor Church'));
+  var arquivo = pasta.createFile(
+    Utilities.newBlob(bytes, 'application/pdf', nome));
+  arquivo.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+  return { id: arquivo.getId(), nome: nome, tamanho: bytes.length,
+           url: 'https://drive.google.com/file/d/' + arquivo.getId() + '/view' };
+}
 function postarMensagemCelula_(u, d) {
   if (!ehGestor_(u))
     return erro_('So o gestor/administrador posta a mensagem da celula.');
   var c = celulaAlcancavel_(u, d.celula_id);
   if (!c) return erro_('Celula nao encontrada.');
   var texto = String(d.texto || '').trim();
-  if (!texto) return erro_('Escreva a mensagem da celula.');
+  var temPdf = !!String(d.pdf_base64 || '').trim();
+  if (!texto && !temPdf)
+    return erro_('Escreva a mensagem ou envie o PDF da palavra.');
   if (texto.length > 20000) return erro_('Mensagem muito longa.');
+  var pdf = { id: '', nome: '', url: '', tamanho: 0 };
+  if (temPdf) {
+    pdf = guardarPdfCelula_(d.pdf_base64, d.pdf_nome);
+    if (pdf.erro) return erro_(pdf.erro);
+  }
   var m = { id: uid_(), celula_id: c.id, igreja_id: c.igreja_id, texto: texto,
-            autor: u.nome, autor_id: u.id, criado_em: agoraISO_() };
+            autor: u.nome, autor_id: u.id, criado_em: agoraISO_(),
+            pdf_nome: pdf.nome, pdf_id: pdf.id, pdf_url: pdf.url,
+            pdf_tamanho: pdf.tamanho };
   inserir_('MensagensCelula', m);
   return { ok: true, mensagem: { id: m.id, celula_id: m.celula_id,
-           texto: m.texto, autor: m.autor, criado_em: m.criado_em },
+           texto: m.texto, autor: m.autor, criado_em: m.criado_em,
+           pdf_nome: m.pdf_nome, pdf_url: m.pdf_url,
+           pdf_tamanho: m.pdf_tamanho },
            mensagens: mensagensDaCelula_(c.id) };
 }
 function lerMensagemCelula_(u, d) {
