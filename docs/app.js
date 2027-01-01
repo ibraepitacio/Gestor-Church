@@ -493,6 +493,20 @@ function oferecerAvisoWhatsApp(json) {
   };
 }
 
+/* Identidade da igreja em destaque (v1.6.4): logo grande e nome
+   grande, centralizados, para a pessoa saber que o aplicativo e o
+   da igreja dela. Igreja ainda sem logo: entra a logo do Gestor
+   Church, com o nome da igreja em destaque do mesmo jeito. Antes de
+   identificar a igreja, so a logo do Gestor Church. */
+function identidadeIgrejaHtml(ig) {
+  ig = ig || {};
+  var logo = ig.logo_url || 'icons/logo-gestor-church.png';
+  return '<div class="identidade-igreja">' +
+    '<img class="logo-igreja-destaque" src="' + esc(logo) + '" alt="">' +
+    (ig.nome ? '<div class="nome-igreja-destaque">' + esc(ig.nome) +
+      '</div>' : '') + '</div>';
+}
+
 /* ---------- entrada ---------- */
 function instaladoNaTelaInicial() {
   return window.navigator.standalone === true ||
@@ -590,7 +604,8 @@ function telaSouMembro(codigo) {
       'igreja abaixo.</p>'
       : campo('codigo-convite', 'Código de convite da igreja', 'text', '') +
         '<button type="button" id="btn-conferir">Conferir igreja</button>') +
-    '<div id="igreja-convite"></div>' + botaoVoltar()
+    '<div id="igreja-convite">' + identidadeIgrejaHtml(null) +
+    '</div>' + botaoVoltar()
   );
   ligarVoltar(telaInicial);
   function conferir() {
@@ -600,14 +615,14 @@ function telaSouMembro(codigo) {
       .then(function (j) {
         var area = document.getElementById('igreja-convite');
         area.innerHTML =
-          '<div class="cartao"><b>' + esc(j.igreja.nome) + '</b>' +
+          identidadeIgrejaHtml(j.igreja) +
           (j.igreja.endereco ?
-            '<br><span class="cinza">' + esc(j.igreja.endereco) +
-            '</span>' : '') + '</div>' +
+            '<p class="cinza centro">' + esc(j.igreja.endereco) +
+            '</p>' : '') +
           '<button type="button" class="botao-verde" id="btn-minha-igreja">' +
           'Esta é a minha igreja</button>';
         document.getElementById('btn-minha-igreja').onclick = function () {
-          telaCadastrarMembro(cod);
+          telaCadastrarMembro(cod, j.igreja);
         };
       }).catch(erro);
   }
@@ -615,9 +630,10 @@ function telaSouMembro(codigo) {
   if (btnConferir) btnConferir.onclick = conferir;
   if (codigo) conferir();
 }
-function telaCadastrarMembro(codigoConvite) {
+function telaCadastrarMembro(codigoConvite, igrejaConvite) {
   tela(
     '<h1>Meu cadastro</h1>' +
+    identidadeIgrejaHtml(igrejaConvite) +
     campo('nome', 'Nome completo') +
     campo('telefone', 'Telefone com DDD', 'tel') +
     campo('email', 'E-mail', 'email', '', 'autocomplete="email"') +
@@ -764,10 +780,16 @@ function telaPainel() {
   var u = estado.usuario || {};
   var ig = estado.igreja || {};
   tela(
-    '<div class="topo-painel">' +
+    /* Marca d'agua (v1.6.5): logo da igreja bem clarinha de fundo na
+       tela principal, atras dos botoes. Sem logo, sem marca. */
     (ig.logo_url ?
-      '<img class="logo-igreja" src="' + esc(ig.logo_url) + '" alt="">' : '') +
+      '<img class="marca-dagua" src="' + esc(ig.logo_url) +
+      '" alt="" aria-hidden="true">' : '') +
+    '<div class="topo-painel">' +
+    '<img class="logo-igreja-destaque" src="' +
+    esc(ig.logo_url || 'icons/logo-gestor-church.png') + '" alt="">' +
     '<h1>' + esc(ig.nome || 'Gestor Church') + '</h1>' +
+    '<p class="cinza marca-app">Gestor Church</p>' +
     '<button type="button" class="sininho" id="btn-sininho" ' +
     'aria-label="Avisos">🔔<span class="contador" id="contador-avisos" ' +
     'hidden></span></button></div>' +
