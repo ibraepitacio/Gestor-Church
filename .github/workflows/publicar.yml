@@ -1,0 +1,70 @@
+name: Publicar Gestor Church (APK)
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      versao:
+        description: "Versao da release (ex.: v1.0.0)"
+        required: true
+        default: "v1.0.0"
+
+permissions:
+  contents: write
+
+jobs:
+  compilar-e-publicar:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Baixar o codigo
+        uses: actions/checkout@v4
+
+      - name: Extrair o codigo (zip na raiz, padrao do Reginaldo)
+        run: |
+          if [ -f GestorChurch-codigo.zip ]; then unzip -o GestorChurch-codigo.zip; fi
+          ls -la
+
+      - name: JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Gradle 8.9 (sem depender de wrapper local)
+        uses: gradle/actions/setup-gradle@v3
+        with:
+          gradle-version: "8.9"
+
+      - name: Compilar APK de teste (debug, instalavel)
+        run: gradle assembleDebug --no-daemon
+
+      - name: Preparar APK e update.json
+        run: |
+          mkdir -p saida
+          cp app/build/outputs/apk/debug/app-debug.apk saida/GestorChurch.apk
+          VERSAO="${{ github.event.inputs.versao || github.ref_name }}"
+          CODIGO=$(grep -oP 'versionCode\s+\K[0-9]+' app/build.gradle | head -1)
+          NOME=$(grep -oP 'versionName\s+"\K[^"]+' app/build.gradle | head -1)
+          cat > saida/update.json <<JSON
+          {
+            "versionCode": ${CODIGO},
+            "versionName": "${NOME}",
+            "apkUrl": "https://github.com/${{ github.repository }}/releases/latest/download/GestorChurch.apk",
+            "notas": "Gestor Church ${VERSAO}"
+          }
+          JSON
+          ls -la saida && cat saida/update.json
+
+      - name: Publicar release com APK + update.json
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event.inputs.versao || github.ref_name }}
+          name: Gestor Church ${{ github.event.inputs.versao || github.ref_name }}
+          body: |
+            APK de teste do Gestor Church (assinatura debug, instalavel).
+            No celular, o Android pode pedir para permitir "fontes desconhecidas".
+          files: |
+            saida/GestorChurch.apk
+            saida/update.json
