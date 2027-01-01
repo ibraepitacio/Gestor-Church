@@ -38,3 +38,8 @@ No repositório `ibraepitacio/Gestor-Church`:
   aparece no sininho e na janela ao abrir o aplicativo.
 - Sem internet, abre a casca guardada, mas os dados precisam do servidor.
 - A leitura em voz alta (▶ Ouvir) usa a voz do próprio iPhone.
+
+- v1.4.2 (igual ao Android): um botão só **Mensagem da célula** por
+  célula; **Editar célula** só para o gestor e o líder daquela célula;
+  administrador edita/apaga a mensagem (atual e histórico), com
+  confirmação ao apagar.
