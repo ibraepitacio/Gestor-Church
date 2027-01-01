@@ -474,6 +474,84 @@ function normalizarNome_(t) {
   return String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
     .toLowerCase().replace(/\s+/g, ' ').trim();
 }
+// Dia canonico com hifen/acento: "quarta feira" -> "Quarta-feira".
+function normalizarDiaCelula_(v) {
+  var t = normalizarNome_(v).replace(/-/g, ' ');
+  var dias = { 'segunda': 'Segunda-feira', 'segunda feira': 'Segunda-feira',
+    'terca': 'Terça-feira', 'terca feira': 'Terça-feira',
+    'quarta': 'Quarta-feira', 'quarta feira': 'Quarta-feira',
+    'quinta': 'Quinta-feira', 'quinta feira': 'Quinta-feira',
+    'sexta': 'Sexta-feira', 'sexta feira': 'Sexta-feira',
+    'sabado': 'Sábado', 'domingo': 'Domingo' };
+  return dias[t] || String(v || '').trim();
+}
+// Horario canonico "19h30" (com h para a planilha nao converter em data/hora).
+// Aceita "19:30", "19h30", "19h", "1930", fracao de dia da planilha e a
+// celula que ja virou data/hora (Date ou ISO tipo 1899-12-30T23:06:28.000Z),
+// extraindo HH:mm no fuso America/Sao_Paulo. Nunca devolve formato ISO.
+function normalizarHorarioCelula_(v) {
+  if (v === null || v === undefined || v === '') return '';
+  var montar = function (h, m) {
+    h = Number(h); m = Number(m);
+    if (isNaN(h) || isNaN(m) || h < 0 || h > 23 || m < 0 || m > 59) return '';
+    return h + 'h' + (m < 10 ? '0' : '') + m;
+  };
+  if (Object.prototype.toString.call(v) === '[object Date]') {
+    var hm = Utilities.formatDate(v, 'America/Sao_Paulo', 'HH:mm').split(':');
+    return montar(hm[0], hm[1]);
+  }
+  if (typeof v === 'number') { // fracao de dia da planilha (0,8125 = 19h30)
+    if (v < 0 || v >= 1) return '';
+    var total = Math.round(v * 24 * 60);
+    return montar(Math.floor(total / 60) % 24, total % 60);
+  }
+  var t = String(v).trim();
+  if (/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/.test(t)) {
+    var d = new Date(t.replace(' ', 'T'));
+    if (!isNaN(d.getTime())) {
+      var hm2 = Utilities.formatDate(d, 'America/Sao_Paulo', 'HH:mm').split(':');
+      return montar(hm2[0], hm2[1]);
+    }
+    return '';
+  }
+  var m1 = t.match(/^(\d{1,2})[:hH](\d{2})?$/);
+  if (m1) return montar(m1[1], m1[2] || 0);
+  var m2 = t.match(/^(\d{3,4})$/); // 1930, 930
+  if (m2) return montar(m2[1].slice(0, -2), m2[1].slice(-2));
+  var m3 = t.match(/^(\d{1,2})$/);
+  if (m3) return montar(m3[1], 0);
+  return '';
+}
+// Chave de duplicidade: mesma igreja + nome + lider + dia + horario.
+function chaveCelula_(c) {
+  return [String(c.igreja_id || ''), normalizarNome_(c.nome),
+    c.lider_id ? 'id:' + c.lider_id : 'nome:' + normalizarNome_(c.lider),
+    normalizarNome_(normalizarDiaCelula_(c.dia)),
+    normalizarHorarioCelula_(c.horario)].join('|');
+}
+// Registros duplicados da mesma celula (cadastro repetido na planilha):
+// a lista mostra uma so e a mensagem junta as postadas em qualquer copia.
+function idsEquivalentesCelula_(c) {
+  var chave = chaveCelula_(c);
+  return linhas_('Celulas').filter(function (x) {
+    return chaveCelula_(x) === chave;
+  }).map(function (x) { return String(x.id); });
+}
+function deduplicarCelulas_(lista) {
+  var porChave = {}, ordem = [];
+  lista.forEach(function (c) {
+    var chave = chaveCelula_(c);
+    var pontos = mensagensDaCelula_(c.id, true).length * 10
+      + (c.lider_id ? 2 : 0) + (c.vice_lider_id ? 1 : 0);
+    if (!(chave in porChave)) {
+      porChave[chave] = { celula: c, pontos: pontos };
+      ordem.push(chave);
+    } else if (pontos > porChave[chave].pontos) {
+      porChave[chave] = { celula: c, pontos: pontos };
+    }
+  });
+  return ordem.map(function (chave) { return porChave[chave].celula; });
+}
 function ehLiderCelula_(u, c) {
   if (!u || !c) return false;
   var porId = function (id) { return id && String(id) === String(u.id); };
@@ -489,9 +567,17 @@ function ehLiderCelula_(u, c) {
 function podeVerMensagemCelula_(u, c) {
   return ehGestor_(u) || ehLiderCelula_(u, c);
 }
-function mensagensDaCelula_(celulaId) {
+function mensagensDaCelula_(celulaId, soEsta) {
+  var ids = [String(celulaId)];
+  if (!soEsta) {
+    var c = achar_('Celulas', 'id', celulaId || '');
+    if (c) ids = idsEquivalentesCelula_(c);
+  }
+  var vistas = {};
   return linhas_('MensagensCelula').filter(function (m) {
-    return String(m.celula_id) === String(celulaId);
+    if (ids.indexOf(String(m.celula_id)) < 0 || vistas[m.id]) return false;
+    vistas[m.id] = true;
+    return true;
   }).sort(function (a, b) {
     return String(a.criado_em) < String(b.criado_em) ? 1 : -1;
   }).map(function (m) {
@@ -506,8 +592,12 @@ function publicoCelula_(u, c) {
     endereco: c.endereco, endereco_rua: c.endereco_rua || '',
     endereco_numero: c.endereco_numero || '',
     endereco_complemento: c.endereco_complemento || '',
-    dia: c.dia, horario: c.horario, status: c.status, criado_em: c.criado_em,
+    dia: normalizarDiaCelula_(c.dia),
+    horario: normalizarHorarioCelula_(c.horario),
+    status: c.status, criado_em: c.criado_em,
     sou_lider_ou_vice: ehLiderCelula_(u, c),
+    pode_editar: ehGestor_(u) || (u && u.funcao === 'pastor')
+      || ehLiderCelula_(u, c),
     pode_ver_mensagem: pode,
     tem_mensagem: mensagensDaCelula_(c.id).length > 0 };
   // Arquivos/mensagens antigas e ids de lideranca so para quem pode ver a
@@ -554,7 +644,8 @@ function dadosCelula_(u, d) {
     endereco_rua: String(d.endereco_rua || ''),
     endereco_numero: String(d.endereco_numero || ''),
     endereco_complemento: String(d.endereco_complemento || ''),
-    dia: d.dia || '', horario: d.horario || '',
+    dia: normalizarDiaCelula_(d.dia),
+    horario: normalizarHorarioCelula_(d.horario),
     status: d.status || 'ativa', arquivos: d.arquivos || '' };
 }
 function cadastrarCelula_(u, d) {
@@ -563,19 +654,41 @@ function cadastrarCelula_(u, d) {
   if (!String(d.nome || '').trim()) return erro_('Informe o nome da celula.');
   var dados = dadosCelula_(u, d);
   if (dados.erro) return erro_(dados.erro);
-  dados.id = uid_(); dados.igreja_id = u.igreja_id; dados.criado_em = agoraISO_();
+  dados.igreja_id = u.igreja_id;
+  var jaExiste = linhas_('Celulas').some(function (c) {
+    return String(c.igreja_id) === String(u.igreja_id)
+      && normalizarNome_(c.nome) === normalizarNome_(dados.nome)
+      && ((dados.lider_id && String(c.lider_id || '') === String(dados.lider_id))
+        || normalizarNome_(c.lider) === normalizarNome_(dados.lider));
+  });
+  if (jaExiste) return erro_('Esta célula já está cadastrada.');
+  dados.id = uid_(); dados.criado_em = agoraISO_();
   inserir_('Celulas', dados);
   return { ok: true, celula: publicoCelula_(u, dados) };
 }
 function atualizarCelula_(u, d) {
-  if (!ehGestor_(u) && u.funcao !== 'pastor')
-    return erro_('Editar celula e da gestao/pastor.');
   var c = celulaAlcancavel_(u, d.celula_id || d.id);
   if (!c) return erro_('Celula nao encontrada.');
+  var gestao = ehGestor_(u) || u.funcao === 'pastor';
+  // Lider e vice-lider tem autorizacao de edicao da celula deles.
+  if (!gestao && !ehLiderCelula_(u, c))
+    return erro_('Só o gestor, o líder e o vice-líder editam esta célula.');
   if (!String(d.nome || '').trim()) return erro_('Informe o nome da celula.');
   var dados = dadosCelula_(u, d);
   if (dados.erro) return erro_(dados.erro);
-  atualizar_('Celulas', c._linha, dados);
+  if (!gestao) {
+    // Troca de lider/vice-lider (e arquivos) continua so da gestao/pastor.
+    dados.lider = c.lider; dados.lider_id = c.lider_id || '';
+    dados.vice_lider = c.vice_lider || '';
+    dados.vice_lider_id = c.vice_lider_id || '';
+    dados.arquivos = c.arquivos || '';
+  }
+  // Copias duplicadas da mesma celula recebem a mesma edicao, para a
+  // duplicidade nao voltar a aparecer na lista depois de editar.
+  var copias = idsEquivalentesCelula_(c);
+  linhas_('Celulas').forEach(function (x) {
+    if (copias.indexOf(String(x.id)) >= 0) atualizar_('Celulas', x._linha, dados);
+  });
   return { ok: true, celula: publicoCelula_(u, achar_('Celulas', 'id', c.id)) };
 }
 function postarMensagemCelula_(u, d) {
@@ -639,9 +752,16 @@ function doPost(e) {
                      tem_filial: lista.length > 1 });
     }
     if (acao === 'listar_membros') {
-      if (!ehGestor_(u) && u.funcao !== 'pastor') return json_(erro_('Lista de membros e da gestao.'));
+      // Tela Membros completa (telefone, e-mail, papel) so do administrador.
+      // Auxiliar/pastor recebe so o minimo para os seletores internos
+      // (lider/vice-lider da celula): id, nome e funcao, sem dados pessoais.
+      if (!ehGestor_(u) && u.funcao !== 'pastor') return json_(erro_('Lista de membros e do administrador.'));
       var membros = linhas_('Usuarios').filter(function (m) { return ids.indexOf(m.igreja_id) >= 0; });
-      return json_({ ok: true, membros: membros.map(function (m) { return publicoUsuario_(m); }) });
+      if (u.papel === 'administrador')
+        return json_({ ok: true, membros: membros.map(function (m) { return publicoUsuario_(m); }) });
+      return json_({ ok: true, membros: membros.map(function (m) {
+        return { id: m.id, nome: m.nome, funcao: m.funcao };
+      }) });
     }
     if (acao === 'atualizar_igreja') {
       if (u.papel !== 'administrador') return json_(erro_('So o administrador altera a igreja.'));
@@ -693,9 +813,10 @@ function doPost(e) {
     }
     if (acao === 'listar_celulas') {
       // Sem a mensagem: ela so sai em ler_mensagem_celula, com permissao.
-      return json_({ ok: true, celulas: linhas_('Celulas').filter(function (c) {
-        return ids.indexOf(c.igreja_id) >= 0;
-      }).map(function (c) { return publicoCelula_(u, c); }) });
+      return json_({ ok: true, celulas: deduplicarCelulas_(
+        linhas_('Celulas').filter(function (c) {
+          return ids.indexOf(c.igreja_id) >= 0;
+        })).map(function (c) { return publicoCelula_(u, c); }) });
     }
     if (acao === 'cadastrar_celula') return json_(cadastrarCelula_(u, d));
     if (acao === 'atualizar_celula') return json_(atualizarCelula_(u, d));
