@@ -802,16 +802,10 @@ function telaPainel() {
   var u = estado.usuario || {};
   var ig = estado.igreja || {};
   tela(
-    /* Marca d'agua (v1.6.5): logo da igreja bem clarinha de fundo na
-       tela principal, atras dos botoes. Sem logo, sem marca. */
-    (ig.logo_url ?
-      '<img class="marca-dagua" src="' + esc(ig.logo_url) +
-      '" alt="" aria-hidden="true">' : '') +
     '<div class="topo-painel">' +
     '<img class="logo-igreja-destaque" src="' +
     esc(ig.logo_url || 'icons/logo-gestor-church.png') + '" alt="">' +
     '<h1>' + esc(ig.nome || 'Gestor Church') + '</h1>' +
-    '<p class="cinza marca-app">Gestor Church</p>' +
     '<button type="button" class="sininho" id="btn-sininho" ' +
     'aria-label="Avisos">🔔<span class="contador" id="contador-avisos" ' +
     'hidden></span></button></div>' +
@@ -854,7 +848,10 @@ function telaPainel() {
     '<button type="button" class="botao-claro" id="btn-historia">' +
     'Nossa História</button>' +
     '<button type="button" class="botao-claro" id="btn-visao">' +
-    'Nossa Visão e Missão</button></div>'
+    'Nossa Visão e Missão</button></div>' +
+    /* Rodape em marca d'agua (pedido do Reginaldo): "Gestor Church"
+       bem clarinho na parte inferior, sem pegar toque. */
+    '<p class="rodape-marca" aria-hidden="true">Gestor Church</p>'
   );
   var ligar = function (id, fn) {
     var el = document.getElementById(id);
