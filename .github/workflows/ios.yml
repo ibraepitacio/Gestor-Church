@@ -16,5 +16,5 @@ jobs:
           git config user.name github-actions[bot]
           git config user.email 41898282+github-actions[bot]@users.noreply.github.com
           git add -A
-          git commit -m "Gestor Church iPhone v1.6.30" || echo "sem mudancas"
+          git commit -m "Gestor Church iPhone v1.6.31" || echo "sem mudancas"
           git push
