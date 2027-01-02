@@ -484,7 +484,7 @@ function cadastrarIgreja_(d) {
     return erro_('Digite o RG do pastor/gestor.');
   if (!normalizarBatismo_(pastor, null))
     return erro_('Confira a data de batismo.');
-  if (achar_('Usuarios', 'email', pastor.email)) return erro_('Ja existe cadastro com este e-mail. Use Entrar.');
+  if (achar_('Usuarios', 'email', pastor.email)) return { ok: false, ja_cadastrado: true, erro: 'Ja existe cadastro com este e-mail. Use Entrar.' };
   var problema = conferirCodigo_(d.destino_autenticacao, d.codigo_autenticacao, 'cadastro');
   if (problema) return erro_(problema);
   var tipo = d.codigo_matriz ? 'filial' : 'matriz';
@@ -519,9 +519,9 @@ function cadastrarIgreja_(d) {
   // sem escolha de permissao: papel enviado no pedido e ignorado.
   pastor.papel = 'administrador';
   var u = criarUsuario_(igreja.id, pastor, 'administrador');
-  var avisoWhats = avisarCadastroNovo_(igreja, u, 'igreja');
+  var avisoWhats = null; try { avisoWhats = avisarCadastroNovo_(igreja, u, 'igreja'); } catch (eAviso) { /* aviso isolado (v1.6.28): nao derruba o cadastro */ }
   return { ok: true, token: novaSessao_(u.id), usuario: publicoUsuario_(u, true),
-           igreja: publicoIgreja_(igreja, true), aviso_whatsapp: avisoWhats };
+           igreja: publicoIgreja_(igreja, true), cadastro_feito: true, aviso_whatsapp: avisoWhats };
 }
 function entrar_(d) {
   var u = achar_('Usuarios', 'email', String(d.email || '').trim());
@@ -555,12 +555,12 @@ function cadastrarMembro_(d) {
     return erro_('Digite o CPF com 11 numeros.');
   if (!normalizarBatismo_(d, null))
     return erro_('Confira a data de batismo.');
-  if (achar_('Usuarios', 'email', d.email)) return erro_('Ja existe cadastro com este e-mail. Use Entrar.');
+  if (achar_('Usuarios', 'email', d.email)) return { ok: false, ja_cadastrado: true, erro: 'Ja existe cadastro com este e-mail. Use Entrar.' };
   d.funcao = 'membro'; // funcao eclesiastica so o administrador define depois
   var u = criarUsuario_(ig.id, d, 'membro');
-  var avisoWhatsMembro = avisarCadastroNovo_(ig, u, 'membro');
+  var avisoWhatsMembro = null; try { avisoWhatsMembro = avisarCadastroNovo_(ig, u, 'membro'); } catch (eAviso) { /* aviso isolado (v1.6.28): nao derruba o cadastro */ }
   return { ok: true, token: novaSessao_(u.id), usuario: publicoUsuario_(u, true),
-           igreja: publicoIgreja_(ig, false), aviso_whatsapp: avisoWhatsMembro };
+           igreja: publicoIgreja_(ig, false), cadastro_feito: true, aviso_whatsapp: avisoWhatsMembro };
 }
 
 // Igrejas que o usuario alcanca: matriz ve ela + filiais; filial so ela.
