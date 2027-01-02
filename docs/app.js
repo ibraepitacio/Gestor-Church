@@ -793,10 +793,15 @@ function telaPainel() {
     '<button type="button" class="sininho" id="btn-sininho" ' +
     'aria-label="Avisos">🔔<span class="contador" id="contador-avisos" ' +
     'hidden></span></button></div>' +
-    '<p>' + (u.foto_url ?
-      '<img class="foto-perfil" src="' + esc(u.foto_url) + '" alt="">' : '') +
-    '<span class="nome-usuario"><b>' + esc(u.nome || '') + '</b>' +
-    esc(rotuloDe(FUNCOES, u.funcao)) + '</span></p>' +
+    /* Identidade simetrica: foto no centro, cargo eclesiastico
+       centralizado acima do nome (pedido do Reginaldo). */
+    '<div class="identidade-usuario">' + (u.foto_url ?
+      '<img class="foto-perfil foto-painel" src="' + esc(u.foto_url) +
+      '" alt="">' : '') +
+    (rotuloDe(FUNCOES, u.funcao) ?
+      '<p class="cargo-usuario">' + esc(rotuloDe(FUNCOES, u.funcao)) +
+      '</p>' : '') +
+    '<p class="nome-usuario"><b>' + esc(u.nome || '') + '</b></p></div>' +
     '<div class="linha-botoes">' +
     '<button type="button" class="botao-verde" id="btn-dizimo">Dízimo</button>' +
     '<button type="button" id="btn-oferta">Oferta</button></div>' +
@@ -1022,7 +1027,7 @@ function telaHistorico() {
       return;
     }
     lista.innerHTML = j.historico.map(function (l) {
-      return '<div class="item-lista">' + dataBR(l.data) + ' — <b>' +
+      return '<div class="item-lista aviso-card">' + dataBR(l.data) + ' — <b>' +
         moeda(l.valor) + '</b> (' + esc(rotuloDe(FORMAS, l.forma)) + ')</div>';
     }).join('');
   });
@@ -1187,7 +1192,7 @@ function telaAvisos() {
       return;
     }
     lista.innerHTML = avisos.map(function (a) {
-      return '<div class="item-lista">' +
+      return '<div class="item-lista aviso-card">' +
         (a.titulo ? '<p><b>' + esc(a.titulo) + '</b></p>' : '') +
         (a.texto ? '<p>' + esc(a.texto) + '</p>' : '') +
         (a.link_whatsapp && ehAdmin() ?
@@ -1222,7 +1227,7 @@ function telaPostarAviso() {
       imagemBase64 = dataUrl.split(',')[1];
       document.getElementById('previa-aviso').innerHTML =
         '<img class="imagem-aviso" src="' + dataUrl + '" alt="">' +
-        '<button type="button" class="botao-claro botao-pequeno" ' +
+        '<button type="button" class="botao-claro" ' +
         'id="btn-retirar-imagem">Retirar imagem</button>';
       document.getElementById('btn-retirar-imagem').onclick = function () {
         imagemBase64 = '';
@@ -1724,7 +1729,7 @@ function botoesMensagemHtml(m, comExcluir) {
   // (no lugar do antigo Apagar mensagem): só o administrador.
   // O Excluir apaga as selecionadas (atual + histórico).
   if (!ehAdmin()) return '';
-  return '<button type="button" class="botao-claro botao-pequeno" ' +
+  return '<button type="button" class="botao-claro" ' +
     'data-editar-mensagem="' + esc(m.id) + '">Editar mensagem</button>' +
     (comExcluir
       ? '<button type="button" data-excluir-selecionadas ' +
@@ -1781,7 +1786,7 @@ function mensagensHtml(mensagens) {
   if (mensagens.length > 1) {
     html += '<h2>Histórico</h2>' + mensagens.slice(1).map(function (m) {
       var rot = rotuloHistoricoMensagem(m);
-      return '<div class="item-lista">' + caixaMensagemHtml(m) +
+      return '<div class="item-lista aviso-card">' + caixaMensagemHtml(m) +
         '<p><strong>' + esc(rot.cabeca) + '</strong></p>' +
         (rot.previa && !m.pdf_url ? '<p>' + esc(rot.previa) + '</p>' : '') +
         (m.pdf_url ?
@@ -1888,7 +1893,7 @@ function telaDadosIgreja() {
     '<label for="logo">Logo</label>' +
     '<input id="logo" type="file" accept="image/*">' +
     (ig.logo_url ?
-      '<button type="button" class="botao-claro botao-pequeno" ' +
+      '<button type="button" class="botao-claro" ' +
       'id="btn-retirar-logo">Retirar logo</button>' : '') +
     campo('nome', 'Nome da igreja', 'text', ig.nome) +
     campo('telefone', 'Telefone', 'tel', ig.telefone) +
@@ -2041,7 +2046,7 @@ function telaFluxoCaixa() {
         var rotulos = {
           dizimo: 'Dízimo', oferta: 'Oferta', saida: 'Saída'
         };
-        return '<div class="item-lista">' + dataBR(l.data) + ' — ' +
+        return '<div class="item-lista aviso-card">' + dataBR(l.data) + ' — ' +
           esc(rotulos[l.tipo] || l.tipo) +
           (l.membro_nome ? ' • ' + esc(l.membro_nome) : '') +
           (l.categoria ? ' • ' + esc(l.categoria) : '') +

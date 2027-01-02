@@ -200,3 +200,23 @@ button.item-lista { font-size: 16px; }
 .carteirinha .foto-perfil { width: 84px; height: 84px; }
 .saldo { font-size: 26px; font-weight: 800; }
 .negativo { color: var(--vermelho); }
+
+/* Identidade do painel simetrica: foto, cargo acima do nome, tudo
+   centralizado com o mesmo respiro dos dois lados. */
+.identidade-usuario { text-align: center; margin: 6px 0 14px; }
+.foto-painel { display: block; margin: 0 auto; }
+.cargo-usuario {
+  color: var(--azul); font-weight: 700; font-size: 15px;
+  text-align: center; margin: 8px 0 2px;
+}
+.identidade-usuario .nome-usuario {
+  display: block; text-align: center; margin: 2px 0 0;
+}
+/* Notificacoes/avisos simetricos: cartoes iguais, mesmo respiro dos
+   quatro lados, conteudo centralizado e imagem de ponta a ponta. */
+.aviso-card { padding: 16px; margin: 6px 0; text-align: center; }
+.aviso-card p { margin: 6px 0; text-align: center; }
+.aviso-card .imagem-aviso { display: block; margin: 6px auto; }
+.aviso-card .botao-link { margin: 6px 0; }
+.flutuante { text-align: center; }
+.flutuante .imagem-aviso { display: block; margin: 6px auto; }
