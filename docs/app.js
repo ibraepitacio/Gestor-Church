@@ -558,12 +558,32 @@ function cidadeEnderecoIgrejaHtml(ig) {
     (endereco ? '<p class="cinza centro endereco-igreja">' +
       esc(endereco) + '</p>' : '');
 }
+/* Tocar no nome da igreja abre a localizacao no mapa (v1.6.34), pelo
+   endereco cadastrado dela. Sem endereco cadastrado, o nome fica sem
+   link, como antes. No iPhone abre o Mapas da Apple. */
+function linkLocalizacaoIgreja(ig) {
+  ig = ig || {};
+  var endereco = enderecoCompletoIgrejaTexto(ig);
+  if (!endereco) return '';
+  var nome = String(ig.nome || '').trim();
+  var busca = nome ? nome + ', ' + endereco : endereco;
+  return 'https://maps.apple.com/?q=' + encodeURIComponent(busca);
+}
+function nomeIgrejaHtml(ig) {
+  ig = ig || {};
+  var nome = esc(ig.nome || 'Gestor Church');
+  var link = linkLocalizacaoIgreja(ig);
+  if (!link) return nome;
+  return '<a class="nome-igreja-localizacao" target="_blank" ' +
+    'rel="noopener" aria-label="Abrir localização da igreja no mapa" ' +
+    'href="' + esc(link) + '">' + nome + '</a>';
+}
 function identidadeIgrejaHtml(ig) {
   ig = ig || {};
   var logo = ig.logo_url || 'icons/logo-gestor-church.png';
   return '<div class="identidade-igreja">' +
     '<img class="logo-igreja-destaque" src="' + esc(logo) + '" alt="">' +
-    (ig.nome ? '<div class="nome-igreja-destaque">' + esc(ig.nome) +
+    (ig.nome ? '<div class="nome-igreja-destaque">' + nomeIgrejaHtml(ig) +
       '</div>' : '') + '</div>';
 }
 
@@ -998,7 +1018,7 @@ function telaPainel() {
     '<div class="topo-painel">' +
     '<img class="logo-igreja-destaque" src="' +
     esc(ig.logo_url || 'icons/logo-gestor-church.png') + '" alt="">' +
-    '<h1>' + esc(ig.nome || 'Gestor Church') + '</h1>' +
+    '<h1>' + nomeIgrejaHtml(ig) + '</h1>' +
     '<button type="button" class="sininho" id="btn-sininho" ' +
     'aria-label="Avisos">🔔<span class="contador" id="contador-avisos" ' +
     'hidden></span></button></div>' +
@@ -1418,6 +1438,22 @@ function telaAniversariantes() {
 }
 
 /* ---------- avisos (sininho) ---------- */
+/* Membro apaga notificacoes ja lidas so do sininho dele (v1.6.34):
+   o servidor registra para este usuario e devolve a lista sem elas;
+   o aviso continua para os outros e para o gestor, que mantem o
+   sininho como antes. */
+function apagarAvisosLidos(ids, botao) {
+  if (!ids || !ids.length) return;
+  ocupado(botao, api('apagar_avisos_lidos', { aviso_ids: ids }))
+    .then(function (j) {
+      invalidarCache('listar_avisos');
+      if (j.avisos) guardarCache('listar_avisos', {},
+        { ok: true, avisos: j.avisos });
+      aviso(j.apagados === 1 ? 'Notificação apagada.' :
+        'Notificações apagadas.');
+      telaAvisos();
+    }).catch(erro);
+}
 function telaAvisos() {
   tela('<h1>Avisos</h1><div id="lista"></div>' + botaoVoltar());
   ligarVoltar(telaPainel);
@@ -1434,23 +1470,50 @@ function telaAvisos() {
       ligarLembreteCadastro();
       return;
     }
-    lista.innerHTML = lembreteCadastroHtml() + avisos.map(function (a) {
-      return '<div class="item-lista aviso-card">' +
-        (a.titulo ? '<p><b>' + esc(a.titulo) + '</b></p>' : '') +
-        (a.texto ? '<p>' + esc(a.texto) + '</p>' : '') +
-        (a.link_whatsapp && (ehAdmin() || avisoBoasVindasPessoal(a)) ?
-          '<a class="botao-link botao-verde" target="_blank" ' +
-          'rel="noopener" href="' + esc(a.link_whatsapp) + '">' +
-          (avisoBoasVindasPessoal(a) ?
-            'Falar com a igreja no WhatsApp' : 'Falar no WhatsApp') +
-          '</a>' : '') +
-        (a.imagem ?
-          '<img class="imagem-aviso" src="' + esc(a.imagem) + '" alt="">' :
-          '') +
-        '<p class="cinza">Por ' + esc(a.autor || '') + ' • ' +
-        dataBR(a.criado_em) + '</p></div>';
-    }).join('');
+    /* Abrir o sininho mostra e marca como lidas: o membro pode
+       apagar uma ou todas as lidas, so do sininho dele. O lembrete
+       de cadastro incompleto nao e apagavel. */
+    var podeApagar = !ehGestor();
+    lista.innerHTML = lembreteCadastroHtml() +
+      (podeApagar ?
+        '<button type="button" id="btn-apagar-todas-lidas" ' +
+        'style="background:#B42318">Apagar todas as lidas</button>' : '') +
+      avisos.map(function (a) {
+        return '<div class="item-lista aviso-card">' +
+          (a.titulo ? '<p><b>' + esc(a.titulo) + '</b></p>' : '') +
+          (a.texto ? '<p>' + esc(a.texto) + '</p>' : '') +
+          (a.link_whatsapp && (ehAdmin() || avisoBoasVindasPessoal(a)) ?
+            '<a class="botao-link botao-verde" target="_blank" ' +
+            'rel="noopener" href="' + esc(a.link_whatsapp) + '">' +
+            (avisoBoasVindasPessoal(a) ?
+              'Falar com a igreja no WhatsApp' : 'Falar no WhatsApp') +
+            '</a>' : '') +
+          (a.imagem ?
+            '<img class="imagem-aviso" src="' + esc(a.imagem) + '" alt="">' :
+            '') +
+          '<p class="cinza">Por ' + esc(a.autor || '') + ' • ' +
+          dataBR(a.criado_em) + '</p>' +
+          (podeApagar && a.id ?
+            '<button type="button" data-apagar-aviso="' + esc(a.id) +
+            '" style="background:#B42318">Apagar notificação</button>' :
+            '') +
+          '</div>';
+      }).join('');
     ligarLembreteCadastro();
+    var btnTodas = document.getElementById('btn-apagar-todas-lidas');
+    if (btnTodas) btnTodas.onclick = function () {
+      if (!window.confirm('Apagar todas as notificações lidas? ' +
+          'Elas saem só do seu sininho.')) return;
+      apagarAvisosLidos(avisos.map(function (a) { return a.id; })
+        .filter(function (id) { return !!id; }), btnTodas);
+    };
+    lista.querySelectorAll('[data-apagar-aviso]').forEach(function (btn) {
+      btn.onclick = function () {
+        if (!window.confirm('Apagar esta notificação lida? ' +
+            'Ela sai só do seu sininho.')) return;
+        apagarAvisosLidos([btn.getAttribute('data-apagar-aviso')], btn);
+      };
+    });
   });
 }
 function telaPostarAviso() {
