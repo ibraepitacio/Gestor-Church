@@ -186,7 +186,7 @@ function campoSenha(id, rotulo) {
 function ligarOlhinhos() {
   var botoes = app.querySelectorAll('[data-olho]');
   Array.prototype.forEach.call(botoes, function (b) {
-    b.addEventListener('click', function () {
+    b.addEventListener('click', function (ev) { ev.preventDefault();
       var input = document.getElementById(b.getAttribute('data-olho'));
       var visivel = input.type === 'password';
       input.type = visivel ? 'text' : 'password';
@@ -195,7 +195,7 @@ function ligarOlhinhos() {
       b.setAttribute('aria-pressed', visivel ? 'true' : 'false');
       b.setAttribute('aria-label',
         visivel ? 'Esconder a senha' : 'Mostrar a senha');
-      input.focus();
+      var pos = input.value.length; input.focus(); try { input.setSelectionRange(pos, pos); } catch (e) {}
     });
   });
 }
