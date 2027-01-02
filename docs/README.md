@@ -75,3 +75,10 @@ No repositório `ibraepitacio/Gestor-Church`:
   revalidando, conferência ao abrir/voltar e a cada 30 min com o app
   aberto, e o recarregamento da versão nova não cai no meio de uma
   digitação (espera a próxima volta ao aplicativo).
+- v1.6.8 (igual ao Android): botão **Membros da célula** na lista de
+  células, só para quem pode gerenciar os membros daquela célula
+  (`pode_gerenciar_membros`, com reserva para `pode_editar` em servidor
+  antigo); tela com os membros atuais (Remover, com confirmação) e os
+  disponíveis para adicionar (Adicionar), recarregando a lista depois de
+  cada mudança (`listar_membros_celula`, `adicionar_membro_celula`,
+  `remover_membro_celula`).

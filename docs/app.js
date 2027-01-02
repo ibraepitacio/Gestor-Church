@@ -1393,6 +1393,7 @@ function telaListaCelulas() {
       return;
     }
     lista.innerHTML = '';
+    var botaoMensagemMostrado = false;
     celulas.forEach(function (c) {
       var div = document.createElement('div');
       div.className = 'item-lista';
@@ -1404,7 +1405,8 @@ function telaListaCelulas() {
         (c.endereco ? '<br>' + esc(c.endereco) : '') +
         '<br>' + esc(c.dia || '') +
         (c.horario ? ' às ' + esc(c.horario) : '');
-      if (c.pode_ver_mensagem && !ehGestor()) {
+      if (c.pode_ver_mensagem && !ehGestor() && !botaoMensagemMostrado) {
+        botaoMensagemMostrado = true;
         var btnPalavra = document.createElement('button');
         btnPalavra.type = 'button';
         btnPalavra.className = 'botao-pequeno';
@@ -1422,9 +1424,128 @@ function telaListaCelulas() {
         div.appendChild(document.createElement('br'));
         div.appendChild(btnEditar);
       }
+      if (podeGerenciarMembrosCelula(c)) {
+        var btnMembros = document.createElement('button');
+        btnMembros.type = 'button';
+        btnMembros.className = 'botao-claro botao-pequeno';
+        btnMembros.textContent = 'Membros da célula';
+        btnMembros.onclick = function () { telaMembrosCelula(c); };
+        div.appendChild(document.createElement('br'));
+        div.appendChild(btnMembros);
+      }
       lista.appendChild(div);
     });
   });
+}
+/* ---------- membros da célula (v1.6.8, igual ao Android) ---------- */
+/* O servidor manda pode_gerenciar_membros; servidor antigo, sem esse
+   campo, cai para pode_editar (quem edita a célula gerencia os membros). */
+function podeGerenciarMembrosCelula(c) {
+  if (c.pode_gerenciar_membros !== undefined &&
+      c.pode_gerenciar_membros !== null)
+    return !!c.pode_gerenciar_membros;
+  return !!c.pode_editar;
+}
+function idMembroCelula(m) {
+  return m.id || m.membro_id || m.usuario_id || '';
+}
+function telaMembrosCelula(c) {
+  tela('<h1>Membros da célula</h1>' +
+    (c.nome ? '<p class="cinza">' + esc(c.nome) + '</p>' : '') +
+    '<div id="area-membros-celula">' +
+    '<p class="cinza">Carregando...</p></div>' + botaoVoltar());
+  ligarVoltar(telaListaCelulas);
+  var jaMostrou = false;
+  function ordenar(lista) {
+    return (lista || []).slice().sort(function (a, b) {
+      return String(a.nome || '').localeCompare(String(b.nome || ''), 'pt-BR');
+    });
+  }
+  function mostrar(j) {
+    var area = document.getElementById('area-membros-celula');
+    if (!area) return;
+    var atuais = j.atuais || j.membros_atuais || j.membros_da_celula || null;
+    var disponiveis = j.disponiveis || j.membros_disponiveis ||
+      j.disponiveis_para_adicionar || null;
+    if (!atuais && !disponiveis && j.membros) {
+      var naCelula = function (m) {
+        return !!(m.na_celula || m.atual || m.membro_celula);
+      };
+      atuais = j.membros.filter(naCelula);
+      disponiveis = j.membros.filter(function (m) { return !naCelula(m); });
+    }
+    atuais = ordenar(atuais);
+    var idsAtuais = atuais.map(function (m) {
+      return String(idMembroCelula(m));
+    });
+    disponiveis = ordenar(disponiveis).filter(function (m) {
+      return idsAtuais.indexOf(String(idMembroCelula(m))) < 0;
+    });
+    area.innerHTML = '';
+    jaMostrou = true;
+    function secao(titulo, membros, vazio, rotuloBotao, classeBotao,
+        estiloBotao, adicionar) {
+      var h2 = document.createElement('h2');
+      h2.textContent = titulo;
+      area.appendChild(h2);
+      if (!membros.length) {
+        var p = document.createElement('p');
+        p.className = 'cinza';
+        p.textContent = vazio;
+        area.appendChild(p);
+        return;
+      }
+      membros.forEach(function (m) {
+        var div = document.createElement('div');
+        div.className = 'item-lista';
+        div.innerHTML = '<b>' + esc(m.nome || '') + '</b>' +
+          (m.funcao ? '<br>' + esc(rotuloDe(FUNCOES, m.funcao)) : '') +
+          (m.telefone ? '<br>' + esc(m.telefone) : '');
+        var btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = classeBotao;
+        if (estiloBotao) btn.style.cssText = estiloBotao;
+        btn.textContent = rotuloBotao;
+        btn.onclick = function () { alterar(m, adicionar, btn); };
+        div.appendChild(document.createElement('br'));
+        div.appendChild(btn);
+        area.appendChild(div);
+      });
+    }
+    secao('Membros atuais', atuais,
+      'Nenhum membro nesta célula ainda.',
+      'Remover', 'botao-pequeno', 'background:#B42318', false);
+    secao('Disponíveis para adicionar', disponiveis,
+      'Nenhum membro disponível para adicionar.',
+      'Adicionar', 'botao-verde botao-pequeno', '', true);
+  }
+  function carregar() {
+    return api('listar_membros_celula', { celula_id: c.id })
+      .then(mostrar)
+      .catch(function (e) {
+        var area = document.getElementById('area-membros-celula');
+        if (area && !jaMostrou)
+          area.innerHTML = '<p class="cinza">Não consegui carregar ' +
+            'os membros da célula.</p>';
+        erro(e);
+      });
+  }
+  function alterar(m, adicionar, botao) {
+    if (!adicionar && !confirm('Remover ' + (m.nome || 'este membro') +
+        ' da célula' + (c.nome ? ' ' + c.nome : '') + '?')) return;
+    ocupado(botao, api(adicionar ? 'adicionar_membro_celula'
+      : 'remover_membro_celula',
+      { celula_id: c.id, usuario_id: idMembroCelula(m) }))
+      .then(function () {
+        invalidarCache('listar_membros_celula');
+        invalidarCache('listar_celulas');
+        invalidarCache('listar_membros');
+        aviso(adicionar ? 'Membro adicionado à célula.'
+          : 'Membro removido da célula.');
+        return carregar();
+      }).catch(erro);
+  }
+  carregar();
 }
 function telaFormularioCelula(c) {
   var editando = !!c;
@@ -1432,12 +1553,12 @@ function telaFormularioCelula(c) {
   tela(
     '<h1>' + (editando ? 'Editar célula' : 'Cadastrar célula') + '</h1>' +
     campo('nome', 'Nome da célula', 'text', c.nome) +
-    ((!editando || ehGestor()) ?
+    ((!editando || c.pode_editar) ?
       campo('lider', 'Líder', 'text', c.lider) +
       campo('vice-lider', 'Vice-líder', 'text', c.vice_lider)
       : '<p>Líder: ' + esc(c.lider || '') +
         (c.vice_lider ? '<br>Vice-líder: ' + esc(c.vice_lider) : '') +
-        '<br>Só o gestor muda o líder e o vice-líder.</p>') +
+        '<br>Só o líder desta célula altera estes dados.</p>') +
     campo('hospedeiro', 'Hospedeiro', 'text', c.hospedeiro) +
     camposEndereco('end', c) +
     escolha('dia', 'Dia', [
