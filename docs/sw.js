@@ -3,7 +3,7 @@
    Atualizacao sozinha: rede primeiro revalidando (nunca serve a casca
    velha do cache HTTP), cache so como reserva sem internet, e a versao
    nova assume na hora (skipWaiting/clients.claim). */
-var CACHE = 'gestor-church-ios-v1.6.37';
+var CACHE = 'gestor-church-ios-v1.6.39';
 var ARQUIVOS = [
   './',
   './index.html',

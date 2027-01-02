@@ -344,3 +344,13 @@ body.painel-sem-rolagem {
   min-height: 0; height: 100%; padding: 4px 6px; font-size: 14px;
   line-height: 1.1;
 }
+
+/* Avisos e atividades (v1.6.38): botoes simetricos, mesmo tamanho,
+   texto inteiro sem cortar; apagar aviso em vermelho igual ao do
+   sininho do membro. */
+.botao-azul { background: var(--azul); min-height: 60px; }
+.botao-apagar-aviso { background: var(--vermelho); min-height: 56px; }
+.aviso-card .botao-apagar-aviso { margin: 10px 0 0; }
+#texto-aviso { min-height: 112px; }
+#imagem-aviso { min-height: 56px; padding: 14px; background: #fff; }
+#btn-voltar, #btn-retirar-imagem { min-height: 60px; }

@@ -1,7 +1,7 @@
 'use strict';
 /* Gestor Church para iPhone (PWA instalável pela tela inicial).
    Mesmo servidor e mesmo banco de dados do aplicativo Android. */
-var VERSAO_PROGRAMA = '1.6.37';
+var VERSAO_PROGRAMA = '1.6.39';
 var FUNDACAO = 'dez. 2026';
 var URL_IPHONE = 'https://ibraepitacio.github.io/Gestor-Church/';
 var URL_SERVIDOR = 'https://script.google.com/macros/s/AKfycbzmh74elPycpp75x_QKjls0f22DMYm4CkpWSpWBPdGao9GS5LuMo7Z0MJvYXO6UAvCM/exec';
@@ -107,7 +107,9 @@ function chaveCache(acao, dados) {
 function guardarCache(acao, dados, json) {
   if (!json || !json.ok) return;
   try {
-    localStorage.setItem(chaveCache(acao, dados), JSON.stringify(json));
+    var chave = chaveCache(acao, dados);
+    localStorage.setItem(chave, JSON.stringify(json));
+    localStorage.setItem(chave + '_quando', String(Date.now()));
   } catch (e) { /* aparelho sem espaco: segue sem cache */ }
 }
 function invalidarCache(acao) {
@@ -127,6 +129,14 @@ function buscarComCache(acao, dados, mostrar, aoErro) {
     try { mostrar(JSON.parse(guardado)); tinhaCache = true; }
     catch (e) {}
   }
+  /* Cache fresco (30 s, ex.: acabou de pre-carregar no painel):
+     mostra o guardado e nao repete a chamada ao servidor. */
+  var quando = 0;
+  try {
+    quando = Number(localStorage.getItem(
+      chaveCache(acao, dados) + '_quando') || 0);
+  } catch (e) {}
+  if (tinhaCache && Date.now() - quando < 30000) return;
   api(acao, dados).then(function (j) {
     guardarCache(acao, dados, j);
     if (JSON.stringify(j) !== guardado) mostrar(j);
@@ -1153,6 +1163,10 @@ function atualizarPainel() {
       guardarCache('ler_mensagem_celula', { celula_id: celulaId },
         j.mensagens_por_celula[celulaId]);
     });
+    Object.keys(j.membros_por_celula || {}).forEach(function (celulaId) {
+      guardarCache('listar_membros_celula', { celula_id: celulaId },
+        j.membros_por_celula[celulaId]);
+    });
     var perfil = j.perfil || {};
     var mudou = JSON.stringify(perfil.igreja) !==
         JSON.stringify(estado.igreja) ||
@@ -1293,7 +1307,8 @@ function telaDizimoOferta(tipo) {
   };
 }
 function telaHistorico() {
-  tela('<h1>Histórico do dízimo</h1><div id="lista"></div>' + botaoVoltar());
+  tela('<h1>Histórico do dízimo</h1><div id="lista">' +
+    '<p class="cinza">Carregando...</p></div>' + botaoVoltar());
   ligarVoltar(telaPainel);
   buscarComCache('historico_dizimo', {}, function (j) {
     var lista = document.getElementById('lista');
@@ -1380,7 +1395,8 @@ function telaMeusDados() {
   };
 }
 function telaCarteirinha() {
-  tela('<h1>Minha carteirinha</h1><div id="area"></div>' + botaoVoltar());
+  tela('<h1>Minha carteirinha</h1><div id="area">' +
+    '<p class="cinza">Carregando...</p></div>' + botaoVoltar());
   ligarVoltar(telaMeusDados);
   buscarComCache('minha_carteirinha', {}, function (j) {
     var c = j.carteirinha;
@@ -1435,7 +1451,8 @@ function telaAniversariantes() {
   tela(
     '<h1>Aniversariantes do mês</h1>' +
     escolha('mes', 'Mês', opcoes, String(new Date().getMonth() + 1)) +
-    '<div id="lista"></div>' + botaoVoltar()
+    '<div id="lista"><p class="cinza">Carregando...</p></div>' +
+    botaoVoltar()
   );
   ligarVoltar(telaPainel);
   function carregar() {
@@ -1476,7 +1493,8 @@ function apagarAvisosLidos(ids, botao) {
     }).catch(erro);
 }
 function telaAvisos() {
-  tela('<h1>Avisos</h1><div id="lista"></div>' + botaoVoltar());
+  tela('<h1>Avisos</h1><div id="lista">' +
+    '<p class="cinza">Carregando...</p></div>' + botaoVoltar());
   ligarVoltar(telaPainel);
   buscarComCache('listar_avisos', {}, function (j) {
     var lista = document.getElementById('lista');
@@ -1537,6 +1555,19 @@ function telaAvisos() {
     });
   });
 }
+/* Gestor apaga uma mensagem enviada (v1.6.38): some para todos os
+   membros (o servidor apaga o aviso de verdade), diferente de apagar
+   a notificacao lida, que e so do sininho do membro. */
+function apagarAvisoEnviado(id, botao) {
+  ocupado(botao, api('apagar_aviso', { aviso_id: id }))
+    .then(function (j) {
+      invalidarCache('listar_avisos');
+      if (j.avisos) guardarCache('listar_avisos', {},
+        { ok: true, avisos: j.avisos });
+      aviso('Aviso apagado.');
+      telaPostarAviso();
+    }).catch(erro);
+}
 function telaPostarAviso() {
   tela(
     '<h1>Avisos e atividades</h1>' +
@@ -1545,7 +1576,10 @@ function telaPostarAviso() {
     '<label for="imagem-aviso">Imagem</label>' +
     '<input id="imagem-aviso" type="file" accept="image/*">' +
     '<div id="previa-aviso"></div>' +
-    '<button type="button" class="botao-verde" id="btn-postar">Postar</button>' +
+    '<button type="button" class="botao-azul" id="btn-postar">Postar</button>' +
+    '<h2>Mensagens enviadas</h2>' +
+    '<div id="lista-enviadas">' +
+    '<p class="cinza">Carregando...</p></div>' +
     botaoVoltar()
   );
   ligarVoltar(telaPainel);
@@ -1577,14 +1611,50 @@ function telaPostarAviso() {
     })).then(function () {
       invalidarCache('listar_avisos');
       aviso('Aviso postado.');
-      telaPainel();
+      telaPostarAviso();
     }).catch(erro);
   };
+  /* Mensagens enviadas: o gestor ve o que ja foi postado e pode
+     apagar um aviso (some para todos). So avisos postados (destino
+     vazio); aviso de novo cadastro e boas-vindas pessoal nao entram. */
+  buscarComCache('listar_avisos', {}, function (j) {
+    var lista = document.getElementById('lista-enviadas');
+    if (!lista) return;
+    var enviadas = (j.avisos || []).filter(function (a) {
+      return a && a.id && !String(a.destino || '').trim();
+    });
+    if (!enviadas.length) {
+      lista.innerHTML =
+        '<p class="cinza">Nenhuma mensagem enviada ainda.</p>';
+      return;
+    }
+    lista.innerHTML = enviadas.map(function (a) {
+      return '<div class="item-lista aviso-card">' +
+        (a.titulo ? '<p><b>' + esc(a.titulo) + '</b></p>' : '') +
+        (a.texto ? '<p>' + esc(a.texto) + '</p>' : '') +
+        (a.imagem ?
+          '<img class="imagem-aviso" src="' + esc(a.imagem) + '" alt="">' :
+          '') +
+        '<p class="cinza">Por ' + esc(a.autor || '') + ' • ' +
+        dataBR(a.criado_em) + '</p>' +
+        '<button type="button" class="botao-apagar-aviso" ' +
+        'data-apagar-enviado="' + esc(a.id) + '">Apagar aviso</button>' +
+        '</div>';
+    }).join('');
+    lista.querySelectorAll('[data-apagar-enviado]').forEach(function (btn) {
+      btn.onclick = function () {
+        if (!window.confirm('Apagar esta mensagem enviada? ' +
+            'Ela sai para todos os membros.')) return;
+        apagarAvisoEnviado(btn.getAttribute('data-apagar-enviado'), btn);
+      };
+    });
+  });
 }
 
 /* ---------- textos: visão/missão e história ---------- */
 function telaTexto(titulo, chaves, podeEditar) {
-  tela('<h1>' + esc(titulo) + '</h1><div id="area"></div>' + botaoVoltar());
+  tela('<h1>' + esc(titulo) + '</h1><div id="area">' +
+    '<p class="cinza">Carregando...</p></div>' + botaoVoltar());
   ligarVoltar(telaPainel);
   buscarComCache('ler_textos', {}, function (j) {
     var area = document.getElementById('area');
@@ -1741,7 +1811,8 @@ function buscarCelulas(mostrar) {
   });
 }
 function telaListaCelulas() {
-  tela('<h1>Células</h1><div id="lista"></div>' + botaoVoltar());
+  tela('<h1>Células</h1><div id="lista">' +
+    '<p class="cinza">Carregando...</p></div>' + botaoVoltar());
   ligarVoltar(ehGestor() ? telaCelulas : telaPainel);
   buscarCelulas(function (celulas) {
     var lista = document.getElementById('lista');
@@ -1910,15 +1981,21 @@ function telaMembrosCelula(c) {
     area.appendChild(btnV);
   }
   function carregar() {
-    return api('listar_membros_celula', { celula_id: c.id })
-      .then(mostrar)
-      .catch(function (e) {
-        var area = document.getElementById('area-membros-celula');
-        if (area && !jaMostrou)
-          area.innerHTML = '<p class="cinza">Não consegui carregar ' +
-            'os membros da célula.</p>';
-        erro(e);
-      });
+    /* Abre com o cache pre-carregado no painel e atualiza em segundo
+       plano; depois de adicionar/remover o cache e invalidado antes,
+       entao a lista recarrega do servidor. */
+    return new Promise(function (resolve) {
+      buscarComCache('listar_membros_celula', { celula_id: c.id },
+        function (j) { mostrar(j); resolve(); },
+        function (e) {
+          var area = document.getElementById('area-membros-celula');
+          if (area && !jaMostrou)
+            area.innerHTML = '<p class="cinza">Não consegui carregar ' +
+              'os membros da célula.</p>';
+          erro(e);
+          resolve();
+        });
+    });
   }
   function alterar(m, adicionar, botao) {
     if (!adicionar && !confirm('Remover ' + (m.nome || 'este membro') +
@@ -2321,8 +2398,19 @@ function telaDadosIgreja() {
 }
 
 /* ---------- membros (só administrador) ---------- */
+/* Letra da pasta (A-Z) do nome, sem acento: "Álvaro" cai no A. */
+function letraDoNome(nome) {
+  var limpo = String(nome || '').trim()
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase();
+  var c = limpo.charAt(0);
+  return (c >= 'A' && c <= 'Z') ? c : '#';
+}
 function telaMembros() {
-  tela('<h1>Membros</h1><div id="lista"></div>' + botaoVoltar());
+  tela('<h1>Membros</h1>' +
+    '<p class="cinza">Em ordem alfabética, separados por letra. ' +
+    'Toque num membro para ver os dados ou excluir um cadastro ' +
+    'duplicado.</p><div id="lista">' +
+    '<p class="cinza">Carregando...</p></div>' + botaoVoltar());
   ligarVoltar(telaPainel);
   buscarComCache('listar_membros', {}, function (j) {
     var lista = document.getElementById('lista');
@@ -2335,20 +2423,35 @@ function telaMembros() {
       return;
     }
     lista.innerHTML = '';
+    var letraAtual = '';
     membros.forEach(function (m) {
+      var letra = letraDoNome(m.nome);
+      if (letra !== letraAtual) {
+        letraAtual = letra;
+        var cabecalho = document.createElement('h2');
+        cabecalho.textContent = letra;
+        lista.appendChild(cabecalho);
+      }
       var btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'item-lista';
+      /* E-mail visível só nesta tela do administrador: é ele que
+         diferencia o cadastro duplicado do que fica. */
       btn.innerHTML = '<b>' + esc(m.nome) + '</b><br>' +
         esc(rotuloDe(FUNCOES, m.funcao)) + ' • ' +
         esc(rotuloDe(PAPEIS, m.papel)) +
-        (m.telefone ? '<br>' + esc(m.telefone) : '');
+        (m.telefone ? '<br>' + esc(m.telefone) : '') +
+        (m.email ? '<br>' + esc(m.email) : '') +
+        (m.cpf ? '<br>CPF: ' + esc(m.cpf) : '') +
+        (m.rg ? '<br>RG: ' + esc(m.rg) : '');
       btn.onclick = function () { telaMembro(m); };
       lista.appendChild(btn);
     });
   });
 }
 function telaMembro(m) {
+  var euMesmo = estado.usuario &&
+    String(estado.usuario.id) === String(m.id);
   tela(
     '<h1>' + esc(m.nome) + '</h1>' +
     (m.telefone ? '<p>Telefone: ' + esc(m.telefone) + '</p>' : '') +
@@ -2360,13 +2463,18 @@ function telaMembro(m) {
     escolha('papel', 'Permissão', PAPEIS, m.papel) +
     '<button type="button" id="btn-salvar-papel">Salvar permissão</button>' +
     '<button type="button" class="botao-claro" id="btn-carteirinha">' +
-    'Emitir/renovar carteirinha</button>' + botaoVoltar()
+    'Emitir/renovar carteirinha</button>' +
+    (euMesmo ? '' :
+      '<button type="button" id="btn-excluir-membro" ' +
+      'style="background:#B42318">Excluir membro</button>') +
+    botaoVoltar()
   );
   ligarVoltar(telaMembros);
   document.getElementById('btn-salvar-funcao').onclick = function () {
     ocupado(this, api('definir_funcao', {
       membro_id: m.id, funcao: valor('funcao')
     })).then(function () {
+      invalidarCache('listar_membros');
       aviso('Função salva.');
       telaMembros();
     }).catch(erro);
@@ -2375,6 +2483,7 @@ function telaMembro(m) {
     ocupado(this, api('definir_papel', {
       membro_id: m.id, papel: valor('papel')
     })).then(function () {
+      invalidarCache('listar_membros');
       aviso('Permissão salva.');
       telaMembros();
     }).catch(erro);
@@ -2383,6 +2492,22 @@ function telaMembro(m) {
     ocupado(this, api('emitir_carteirinha', { membro_id: m.id }))
       .then(function () { aviso('Carteirinha emitida por 12 meses.'); })
       .catch(erro);
+  };
+  var btnExcluir = document.getElementById('btn-excluir-membro');
+  if (btnExcluir) btnExcluir.onclick = function () {
+    /* Confirmação com nome e e-mail, para não apagar o cadastro
+       errado dos dois iguais (duplicado). */
+    if (!window.confirm('Excluir este cadastro?\n\n' + m.nome +
+        (m.email ? '\n' + m.email : '') +
+        '\n\nEle sai da lista e não consegue mais entrar. ' +
+        'Os lançamentos financeiros dele ficam guardados.')) return;
+    ocupado(this, api('excluir_membro', { membro_id: m.id }))
+      .then(function (j) {
+        invalidarCache('listar_membros');
+        invalidarCache('listar_celulas');
+        aviso(j.mensagem || 'Membro excluído.');
+        telaMembros();
+      }).catch(erro);
   };
 }
 
@@ -2394,7 +2519,8 @@ function telaFluxoCaixa() {
     campo('mes', 'Mês', 'month',
       agora.getFullYear() + '-' +
       String(agora.getMonth() + 1).padStart(2, '0')) +
-    '<div id="area"></div>' + botaoVoltar()
+    '<div id="area"><p class="cinza">Carregando...</p></div>' +
+    botaoVoltar()
   );
   ligarVoltar(telaPainel);
   function carregar() {
