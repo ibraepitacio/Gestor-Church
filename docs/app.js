@@ -513,7 +513,9 @@ function instaladoNaTelaInicial() {
     window.matchMedia('(display-mode: standalone)').matches;
 }
 function telaInicial() {
-  var convite = new URLSearchParams(location.search).get('convite');
+  var params = new URLSearchParams(location.search);
+  var convite = params.get('convite');
+  if (convite && params.get('android')) { telaConviteAndroid(convite); return; }
   if (convite) { telaSouMembro(convite); return; }
   tela(
     '<img class="logo-app" src="icons/logo-gestor-church.png" ' +
@@ -532,6 +534,26 @@ function telaInicial() {
   };
   document.getElementById('btn-entrar').onclick = telaEntrar;
 }
+function telaConviteAndroid(codigo) {
+  tela('<div id="igreja-convite">' + identidadeIgrejaHtml(null) + '</div>' +
+    '<p class="cinza centro">Baixe o aplicativo Gestor Church para ' +
+    'fazer seu cadastro nesta igreja.</p>' +
+    '<a class="botao-link botao-verde" href="https://github.com/ibraepitacio/Gestor-Church/releases/latest/download/GestorChurch.apk">Android: baixar o aplicativo</a>' +
+    '<a class="botao-link" href="gestorchurch://convite?codigo=' +
+    encodeURIComponent(codigo) + '">Já tenho o aplicativo: fazer meu cadastro</a>' +
+    '<button type="button" class="botao-claro" id="btn-cadastro-aqui">' +
+    'Fazer cadastro aqui mesmo</button>');
+  document.getElementById('btn-cadastro-aqui').onclick = function () {
+    telaSouMembro(codigo);
+  };
+  api('igreja_por_convite', { codigo_convite: codigo }).then(function (j) {
+    var area = document.getElementById('igreja-convite');
+    if (area) area.innerHTML = identidadeIgrejaHtml(j.igreja) +
+      (j.igreja.endereco ? '<p class="cinza centro">' +
+        esc(j.igreja.endereco) + '</p>' : '');
+  }).catch(function () {});
+}
+
 function entrarComSessao(json) {
   estado.token = json.token;
   estado.usuario = json.usuario;
@@ -1322,7 +1344,7 @@ function telaConvidar() {
   }
   var codigo = estado.igreja.codigo_convite;
   // Os dois links ja levam o codigo da igreja: ninguem digita codigo.
-  var linkAndroid = URL_SERVIDOR + '?convite=' + encodeURIComponent(codigo);
+  var linkAndroid = URL_IPHONE + '?convite=' + encodeURIComponent(codigo) + '&android=1';
   var linkIphone = URL_IPHONE + '?convite=' + encodeURIComponent(codigo);
   var mensagem = 'Olá! Você foi convidado para o aplicativo Gestor Church da ' +
     ((estado.igreja && estado.igreja.nome) || 'nossa igreja') + '.' +
@@ -1777,10 +1799,7 @@ function mensagensHtml(mensagens) {
   }
   html += '<h2>Mensagem atual</h2><div class="cartao">' + caixaMensagemHtml(atual) +
     (textoMensagem(atual, 'texto') ? '<p>' + esc(textoMensagem(atual, 'texto')) + '</p>' : '') +
-    (atual.pdf_url ?
-      '<p><a href="' + esc(linkPdfDireto(atual.pdf_url)) +
-      '" target="_blank" rel="noopener">Abrir PDF' +
-      (textoMensagem(atual, 'pdf_nome') ? ': ' + esc(textoMensagem(atual, 'pdf_nome')) : '') + '</a></p>' : '') +
+    (atual.pdf_url ? '<button type="button" class="botao-claro" data-abrir-pdf="' + esc(atual.id) + '">Abrir PDF' + (textoMensagem(atual, 'pdf_nome') ? ': ' + esc(textoMensagem(atual, 'pdf_nome')) : '') + '</button>' : '') +
     '<p class="cinza">' + esc(rotAtual.cabeca) + '</p>' +
     botoesMensagemHtml(atual, true) + '</div>';
   if (mensagens.length > 1) {
@@ -1789,16 +1808,34 @@ function mensagensHtml(mensagens) {
       return '<div class="item-lista aviso-card">' + caixaMensagemHtml(m) +
         '<p><strong>' + esc(rot.cabeca) + '</strong></p>' +
         (rot.previa && !m.pdf_url ? '<p>' + esc(rot.previa) + '</p>' : '') +
-        (m.pdf_url ?
-          '<p><a href="' + esc(linkPdfDireto(m.pdf_url)) +
-          '" target="_blank" rel="noopener">' + esc(rot.previa || 'PDF') + '</a></p>' : '') +
+        (m.pdf_url ? '<button type="button" class="botao-claro" data-abrir-pdf="' + esc(m.id) + '">' + esc(rot.previa || 'Abrir PDF') + '</button>' : '') +
         botoesMensagemHtml(m) + '</div>';
     }).join('');
   }
   return html;
 }
+function abrirPdfMensagem(btn) {
+  var id = btn.getAttribute('data-abrir-pdf');
+  ocupado(btn, api('baixar_pdf_celula', { mensagem_id: id }))
+    .then(function (j) {
+      var bin = atob(j.pdf_base64 || '');
+      var bytes = new Uint8Array(bin.length);
+      for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      var url = URL.createObjectURL(new Blob([bytes],
+        { type: 'application/pdf' }));
+      var a = document.createElement('a');
+      a.href = url; a.download = j.pdf_nome || 'mensagem-da-celula.pdf';
+      a.target = '_blank'; document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(function () { URL.revokeObjectURL(url); }, 60000);
+    }).catch(erro);
+}
+
 function ligarBotoesMensagem(area, mensagens, recarregar) {
-  if (!area || !ehAdmin()) return;
+  if (!area) return;
+  area.querySelectorAll('[data-abrir-pdf]').forEach(function (btn) {
+    btn.onclick = function () { abrirPdfMensagem(btn); };
+  });
+  if (!ehAdmin()) return;
   function achar(id) {
     return (mensagens || []).filter(function (m) {
       return String(m.id) === String(id);
