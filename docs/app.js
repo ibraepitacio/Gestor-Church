@@ -375,9 +375,13 @@ function mostrarQr(el, conteudo, alt, reserva) {
     var qr = qrcode(0, 'M');
     qr.addData(conteudo);
     qr.make();
-    el.innerHTML = qr.createImgTag(6, 12);
-    var img = el.querySelector('img');
-    if (img) img.alt = alt || 'QR Code Pix';
+    /* Desenho vetorial (SVG) grande, com margem branca de 4 modulos:
+       a imagem antiga era pequena, com margem de 2 modulos, e o CSS
+       espremia para 260px borrando as bordas - a camera nao lia. */
+    el.innerHTML = qr.createSvgTag({
+      cellSize: 10, margin: 40, scalable: true,
+      alt: alt || 'QR Code Pix'
+    });
   } catch (e) {
     el.innerHTML = '<p>' + (reserva || 'Use o botão Copiar código Pix.') + '</p>';
   }
@@ -556,6 +560,12 @@ function instaladoNaTelaInicial() {
 function telaInicial() {
   var params = new URLSearchParams(location.search);
   var convite = params.get('convite');
+  /* QR do convite leva o link curto (?c=XXXXXX, so o fim do codigo)
+     para o desenho ficar menos denso e a camera reconhecer. */
+  if (!convite && params.get('c')) {
+    var curto = params.get('c').trim().toUpperCase();
+    convite = /^[A-Z0-9]{6}$/.test(curto) ? 'CONVITE-' + curto : curto;
+  }
   /* QR Code do convite abre este mesmo link em qualquer celular:
      Android cai na tela de baixar/abrir o aplicativo, iPhone cai
      direto no cadastro. */
@@ -1414,8 +1424,9 @@ function telaConvidar() {
     '<h1>Convidar membros</h1>' +
     '<p class="centro"><b>QR Code do convite</b></p>' +
     '<div class="qr" id="qr-convite"></div>' +
-    '<p class="cinza centro">Aponte a câmera do celular para ' +
-    'escanear e fazer o cadastro nesta igreja.</p>' +
+    '<p class="cinza centro">Aponte a câmera do outro celular ' +
+    'para escanear e fazer o cadastro nesta igreja. ' +
+    'Toque no QR para ampliar.</p>' +
     '<div class="cartao"><p class="centro"><b>' + esc(codigo) +
     '</b></p></div>' +
     '<p><b>Link para Android:</b><br><span class="cinza">' +
@@ -1430,8 +1441,24 @@ function telaConvidar() {
     'Copiar código</button>' + botaoVoltar()
   );
   ligarVoltar(telaPainel);
-  mostrarQr(document.getElementById('qr-convite'), linkIphone,
+  /* Conteudo curto no QR (so o fim do codigo): menos modulos,
+     desenho menos denso e a camera reconhece de primeira. */
+  var fimCodigo = codigo.indexOf('CONVITE-') === 0
+    ? codigo.slice('CONVITE-'.length) : codigo;
+  var linkQr = URL_IPHONE + '?c=' + encodeURIComponent(fimCodigo);
+  var areaQr = document.getElementById('qr-convite');
+  mostrarQr(areaQr, linkQr,
     'QR Code do convite', 'Use o link de convite abaixo.');
+  /* Tocar no QR abre em tela cheia branca, o maior possivel. */
+  areaQr.onclick = function () {
+    var fundo = document.createElement('div');
+    fundo.className = 'qr-ampliado';
+    fundo.innerHTML = areaQr.innerHTML +
+      '<p>Aponte a câmera do outro celular para este QR Code. ' +
+      'Toque para fechar.</p>';
+    fundo.onclick = function () { fundo.remove(); };
+    document.body.appendChild(fundo);
+  };
   document.getElementById('btn-compartilhar').onclick = function () {
     compartilhar(mensagem);
   };
