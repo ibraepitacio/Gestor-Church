@@ -1,6 +1,8 @@
 'use strict';
 /* Gestor Church para iPhone (PWA instalável pela tela inicial).
    Mesmo servidor e mesmo banco de dados do aplicativo Android. */
+var VERSAO_PROGRAMA = '1.6.36';
+var FUNDACAO = 'dez. 2026';
 var URL_IPHONE = 'https://ibraepitacio.github.io/Gestor-Church/';
 var URL_SERVIDOR = 'https://script.google.com/macros/s/AKfycbzmh74elPycpp75x_QKjls0f22DMYm4CkpWSpWBPdGao9GS5LuMo7Z0MJvYXO6UAvCM/exec';
 /* QR Pix do Reginaldo (sem valor fixo), o mesmo do Android. */
@@ -1068,9 +1070,10 @@ function telaPainel() {
     'Nossa História</button>' +
     '<button type="button" class="botao-claro" id="btn-visao">' +
     'Nossa Visão e Missão</button></div></div>' +
-    /* Rodape em marca d'agua (pedido do Reginaldo): "Gestor Church"
-       bem clarinho na parte inferior, sem pegar toque. */
-    '<p class="rodape-marca" aria-hidden="true">Gestor Church</p>'
+    /* Rodape em marca d'agua: nome, versao e fundacao do sistema,
+       bem clarinhos na parte inferior, sem pegar toque. */
+    '<p class="rodape-marca" aria-hidden="true">Gestor Church v' +
+    VERSAO_PROGRAMA + ' desde ' + FUNDACAO + '</p>'
   );
   var ligar = function (id, fn) {
     var el = document.getElementById(id);
