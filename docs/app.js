@@ -142,8 +142,9 @@ function esc(s) {
 }
 function tela(html) {
   pararOuvir();
-  /* Painel enquadrado em uma unica tela, sem rolar (pedido do
-     Reginaldo); as outras telas rolam normalmente. */
+  /* Painel do membro enquadrado em uma unica tela, sem rolar; o do
+     gestor/administrador fica como antes, rolando (pedido do
+     Reginaldo). As outras telas rolam normalmente. */
   var painel = html.indexOf('painel-unico') !== -1;
   app.classList.toggle('painel-app', painel);
   document.body.classList.toggle('painel-sem-rolagem', painel);
@@ -984,7 +985,7 @@ function telaPainel() {
   var u = estado.usuario || {};
   var ig = estado.igreja || {};
   tela(
-    '<div class="painel-unico">' +
+    '<div class="' + (ehGestor() ? 'painel-gestor' : 'painel-unico') + '">' +
     '<div class="topo-painel">' +
     '<img class="logo-igreja-destaque" src="' +
     esc(ig.logo_url || 'icons/logo-gestor-church.png') + '" alt="">' +

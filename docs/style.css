@@ -265,10 +265,14 @@ button.item-lista { font-size: 16px; }
 .lembrete-cadastro p { margin: 6px 0; text-align: center; }
 .lembrete-cadastro button { margin: 6px 0; }
 
-/* Painel enquadrado em uma unica tela, sem rolar (pedido do
+/* Painel do gestor/administrador como antes: rolando, tamanhos
+   normais, so com respiro inferior para o rodape em marca d'agua nao
+   cobrir os botoes do fim da rolagem. */
+.painel-gestor { padding-bottom: 36px; }
+
+/* Painel do MEMBRO enquadrado em uma unica tela, sem rolar (pedido do
    Reginaldo): mesmo layout e mesmas cores, com logo, foto, respiros e
-   botoes compactando conforme a altura do aparelho e a quantidade de
-   botoes do papel (gestor/administrador tem botoes extras). */
+   botoes compactando conforme a altura do aparelho. */
 body.painel-sem-rolagem {
   height: 100dvh; overflow: hidden; padding-top: 0; padding-bottom: 0;
 }
