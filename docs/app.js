@@ -142,6 +142,11 @@ function esc(s) {
 }
 function tela(html) {
   pararOuvir();
+  /* Painel enquadrado em uma unica tela, sem rolar (pedido do
+     Reginaldo); as outras telas rolam normalmente. */
+  var painel = html.indexOf('painel-unico') !== -1;
+  app.classList.toggle('painel-app', painel);
+  document.body.classList.toggle('painel-sem-rolagem', painel);
   app.innerHTML = html;
   window.scrollTo(0, 0);
   ligarOlhinhos();
@@ -979,6 +984,7 @@ function telaPainel() {
   var u = estado.usuario || {};
   var ig = estado.igreja || {};
   tela(
+    '<div class="painel-unico">' +
     '<div class="topo-painel">' +
     '<img class="logo-igreja-destaque" src="' +
     esc(ig.logo_url || 'icons/logo-gestor-church.png') + '" alt="">' +
@@ -1001,6 +1007,7 @@ function telaPainel() {
       esc(rotuloDe(ATIVIDADES, u.atividade)) + '</p>' : '') +
     '</div>' +
     lembreteCadastroHtml() +
+    redesHtml() +
     '<div class="linha-botoes">' +
     '<button type="button" class="botao-verde" id="btn-dizimo">Dízimo</button>' +
     '<button type="button" id="btn-oferta">Oferta</button></div>' +
@@ -1025,13 +1032,12 @@ function telaPainel() {
       'Membros</button>' +
       '<button type="button" class="botao-claro" id="btn-dados-igreja">' +
       'Dados da igreja</button>' : '') +
-    redesHtml() +
     '<button type="button" class="botao-claro" id="btn-sair">Sair</button>' +
     '<div class="canto-inferior">' +
     '<button type="button" class="botao-claro" id="btn-historia">' +
     'Nossa História</button>' +
     '<button type="button" class="botao-claro" id="btn-visao">' +
-    'Nossa Visão e Missão</button></div>' +
+    'Nossa Visão e Missão</button></div></div>' +
     /* Rodape em marca d'agua (pedido do Reginaldo): "Gestor Church"
        bem clarinho na parte inferior, sem pegar toque. */
     '<p class="rodape-marca" aria-hidden="true">Gestor Church</p>'
