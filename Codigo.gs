@@ -18,7 +18,10 @@
 // aviso interno so para administradores (sininho + notificacao no aparelho
 // do gestor pelo aplicativo) e link wa.me com mensagem pronta: quem toca
 // no link e que envia pelo proprio WhatsApp. E-mail vai de verdade, via
-// MailApp.
+// MailApp. Boas-vindas (v1.6.33): quem acabou de se cadastrar recebe aviso
+// pessoal no app/sininho (destino 'usuario:<id>', so ela ve) e e-mail de
+// boas-vindas; o WhatsApp continua sendo link pronto para o gestor tocar
+// e enviar, nunca envio automatico do servidor.
 
 var ABAS = {
   Igrejas: ['id','nome','telefone','email','endereco','cnpj','chave_pix','logo_url',
@@ -43,6 +46,7 @@ var ABAS = {
             'endereco_cep','endereco_bairro','endereco_cidade','endereco_estado'],
   MensagensCelula: ['id','celula_id','igreja_id','texto','autor','autor_id','criado_em',
                     'pdf_nome','pdf_id','pdf_url','pdf_tamanho'],
+  MembrosCelula: ['id','celula_id','igreja_id','usuario_id','nome','adicionado_por','criado_em','telefone','visitante'],
   Textos: ['igreja_id','chave','texto','atualizado_em'],
   Carteirinhas: ['id','usuario_id','igreja_id','emitida_em','validade','assinatura','pastor_presidente'],
   Solicitacoes: ['id','igreja_id','usuario_id','texto','status','criado_em']
@@ -82,10 +86,12 @@ function planilha_() {
   var ss = id ? SpreadsheetApp.openById(id) : SpreadsheetApp.create('Gestor Church - Banco de dados');
   if (!id) props.setProperty('PLANILHA_ID', ss.getId());
   SS_CACHE_ = ss;
-  // Conferir os cabecalhos das 11 abas a cada chamada era um dos gargalos:
-  // confere uma vez e lembra por 6 horas no CacheService.
+  // Conferir os cabecalhos das 12 abas a cada chamada era um dos gargalos:
+  // confere uma vez e lembra por 6 horas no CacheService. A chave muda a
+  // cada aba/coluna nova (v1.6.10: visitante/telefone em MembrosCelula), senao a aba nova nao
+  // seria criada enquanto o cache antigo estivesse valendo.
   var cacheCab = cacheScript_();
-  if (id && cacheCab && cacheCab.get('gc_cabecalhos_v160')) ABAS_PRONTAS_ = true;
+  if (id && cacheCab && cacheCab.get('gc_cabecalhos_v1610')) ABAS_PRONTAS_ = true;
   if (!ABAS_PRONTAS_) {
     ABAS_PRONTAS_ = true;
     Object.keys(ABAS).forEach(function (nome) {
@@ -100,7 +106,7 @@ function planilha_() {
     });
     var padrao = ss.getSheetByName('Página1') || ss.getSheetByName('Sheet1');
     if (padrao && ss.getSheets().length > 1) ss.deleteSheet(padrao);
-    if (cacheCab) cacheCab.put('gc_cabecalhos_v160', '1', 21600);
+    if (cacheCab) cacheCab.put('gc_cabecalhos_v1610', '1', 21600);
   }
   return ss;
 }
@@ -145,6 +151,20 @@ function json_(obj) {
   return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
 }
 function erro_(msg) { return { ok: false, erro: msg }; }
+// Cadastro repetido nao e beco sem saida: o aplicativo reconhece a marca
+// ja_cadastrado e leva a pessoa direto para a tela de login (Entrar), em
+// vez de deixar ela tentando cadastrar de novo com o mesmo e-mail.
+function erroJaCadastrado_() {
+  var msg = 'Cadastro ja feito com este e-mail. Agora e so entrar.';
+  return { ok: false, ja_cadastrado: true, erro: msg, mensagem: msg };
+}
+// Aviso de cadastro novo e acessorio: se ele falhar DEPOIS de o usuario
+// ja ter sido gravado, o cadastro NAO pode virar erro na tela - era isso
+// que fazia a pessoa tentar de novo e ouvir que o e-mail ja existia.
+function avisarCadastroNovoSeguro_(igreja, novoUsuario, tipoCadastro) {
+  try { return avisarCadastroNovo_(igreja, novoUsuario, tipoCadastro); }
+  catch (e) { return null; }
+}
 function uid_() { return Utilities.getUuid(); }
 function agoraISO_() { return new Date().toISOString(); }
 function codigoCurto_(prefixo) {
@@ -239,13 +259,13 @@ function publicoUsuario_(u, comDocumentos, semFoto) {
 }
 function publicoIgreja_(ig, comCodigos) {
   if (!ig) return null;
-  var o = { id: ig.id, nome: ig.nome, telefone: ig.telefone, email: ig.email, endereco: ig.endereco,
+  var o = { id: ig.id, nome: ig.nome, telefone: ig.telefone, email: ig.email, endereco: montarEndereco_(ig),
     cnpj: ig.cnpj, chave_pix: ig.chave_pix, logo_url: ig.logo_url, tipo: ig.tipo,
     matriz_id: ig.matriz_id, numero_aviso_pix: ig.numero_aviso_pix,
     endereco_rua: ig.endereco_rua || '', endereco_numero: ig.endereco_numero || '',
     endereco_complemento: ig.endereco_complemento || '',
     endereco_cep: ig.endereco_cep || '', endereco_bairro: ig.endereco_bairro || '',
-    endereco_cidade: ig.endereco_cidade || '', endereco_estado: ig.endereco_estado || '', cidade: ig.endereco_cidade || '', estado: ig.endereco_estado || '',
+    endereco_cidade: ig.endereco_cidade || '', endereco_estado: ig.endereco_estado || '',
     rede_facebook: ig.rede_facebook || '', rede_instagram: ig.rede_instagram || '',
     rede_youtube: ig.rede_youtube || '', rede_tiktok: ig.rede_tiktok || '',
     rede_whatsapp: ig.rede_whatsapp || '' };
@@ -380,6 +400,32 @@ function gestorDaIgreja_(igrejaId) {
   return admins.filter(function (m) { return ehPastor_(m); })[0] ||
          admins[0] || null;
 }
+function enviarBoasVindasEmail_(igreja, novoUsuario, tipoCadastro) {
+  // E-mail vai de verdade via MailApp. Se falhar (cota, endereco invalido),
+  // o cadastro e o aviso no app continuam valendo: nada aqui vira erro.
+  try {
+    var email = String(novoUsuario.email || '').trim();
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return;
+    var nomeIgreja = igreja ? igreja.nome : '';
+    var assunto = 'Seja bem-vindo(a)' +
+      (nomeIgreja ? ' \u00e0 ' + nomeIgreja : ' ao Gestor Church') + '!';
+    var corpo = 'Ol\u00e1, ' + novoUsuario.nome + '!\n\n' +
+      'Seja bem-vindo(a)' +
+      (nomeIgreja ? ' \u00e0 ' + nomeIgreja : '') +
+      '! \u00c9 uma alegria ter voc\u00ea com a gente.\n\n' +
+      'Seu cadastro no Gestor Church foi feito. Agora \u00e9 s\u00f3 ' +
+      'entrar no aplicativo com seu e-mail e sua senha para acompanhar ' +
+      'os avisos e as atividades da igreja.\n';
+    if (tipoCadastro === 'membro' &&
+        (String(novoUsuario.cpf || '').replace(/[^0-9]/g, '').length !== 11 ||
+         !String(novoUsuario.rg || '').trim()))
+      corpo += '\nQuando puder, complete seu CPF e RG em Meus dados, ' +
+        'dentro do aplicativo.\n';
+    corpo += '\nDeus aben\u00e7oe voc\u00ea!\n' +
+      (nomeIgreja || 'Gestor Church');
+    MailApp.sendEmail(email, assunto, corpo);
+  } catch (e) { /* boas-vindas por e-mail e acessorio */ }
+}
 function avisarCadastroNovo_(igreja, novoUsuario, tipoCadastro) {
   // tipoCadastro: 'membro' ou 'igreja' (filial avisa tambem a matriz).
   var nomeIgreja = igreja ? igreja.nome : '';
@@ -388,9 +434,13 @@ function avisarCadastroNovo_(igreja, novoUsuario, tipoCadastro) {
       novoUsuario.nome + ').'
     : 'Novo cadastro de membro: ' + novoUsuario.nome +
       (nomeIgreja ? ' na ' + nomeIgreja : '') + '.';
+  // Link pronto para o GESTOR dar as boas-vindas no WhatsApp de quem se
+  // cadastrou. O servidor nao envia WhatsApp sozinho: quem toca e envia.
   var linkNovo = linkWhatsApp_(novoUsuario.telefone,
-    'Ola, ' + novoUsuario.nome + '! Vi seu cadastro no Gestor Church' +
-    (nomeIgreja ? ' da ' + nomeIgreja : '') + '. Seja bem-vindo(a)!');
+    'Ol\u00e1, ' + novoUsuario.nome + '! Seja bem-vindo(a)' +
+    (nomeIgreja ? ' \u00e0 ' + nomeIgreja : '') +
+    '! Vi seu cadastro no Gestor Church e \u00e9 uma alegria ter ' +
+    'voc\u00ea com a gente. Deus aben\u00e7oe!');
   var igrejasAvisadas = [igreja.id];
   if (igreja.tipo === 'filial' && igreja.matriz_id)
     igrejasAvisadas.push(igreja.matriz_id);
@@ -405,14 +455,27 @@ function avisarCadastroNovo_(igreja, novoUsuario, tipoCadastro) {
   var igrejaDoGestor = tipoCadastro === 'igreja'
     ? (igreja.tipo === 'filial' ? achar_('Igrejas', 'id', igreja.matriz_id) : null)
     : igreja;
-  if (!igrejaDoGestor) return null;
-  var gestor = gestorDaIgreja_(igrejaDoGestor.id);
-  if (!gestor || gestor.id === novoUsuario.id) return null;
-  var link = linkWhatsApp_(gestor.telefone,
-    'Ola! Acabei de me cadastrar no Gestor Church' +
-    (nomeIgreja ? ' da ' + nomeIgreja : '') + '. Meu nome e ' +
-    novoUsuario.nome + '.');
-  return link ? { link: link, gestor: gestor.nome } : null;
+  var gestor = igrejaDoGestor ? gestorDaIgreja_(igrejaDoGestor.id) : null;
+  var linkGestor = '';
+  if (gestor && gestor.id !== novoUsuario.id)
+    linkGestor = linkWhatsApp_(gestor.telefone,
+      'Ol\u00e1! Acabei de me cadastrar no Gestor Church' +
+      (nomeIgreja ? ' da ' + nomeIgreja : '') + '. Meu nome \u00e9 ' +
+      novoUsuario.nome + '.');
+  // Boas-vindas para quem acabou de se cadastrar: aviso pessoal no
+  // app/sininho (destino 'usuario:<id>': so a propria pessoa ve, nem
+  // outro membro nem o gestor) + e-mail de verdade via MailApp.
+  inserir_('Avisos', { id: uid_(), igreja_id: igreja.id,
+    titulo: 'Seja bem-vindo(a)!',
+    texto: 'Ol\u00e1, ' + novoUsuario.nome + '! Seja bem-vindo(a)' +
+      (nomeIgreja ? ' \u00e0 ' + nomeIgreja : '') +
+      '! \u00c9 uma alegria ter voc\u00ea com a gente. ' +
+      'Deus aben\u00e7oe voc\u00ea!',
+    autor: nomeIgreja || 'Gestor Church',
+    autor_id: '', imagem: '', criado_em: agoraISO_(),
+    destino: 'usuario:' + novoUsuario.id, link_whatsapp: linkGestor });
+  enviarBoasVindasEmail_(igreja, novoUsuario, tipoCadastro);
+  return linkGestor ? { link: linkGestor, gestor: gestor.nome } : null;
 }
 
 function pedirCodigo_(d) {
@@ -484,7 +547,7 @@ function cadastrarIgreja_(d) {
     return erro_('Digite o RG do pastor/gestor.');
   if (!normalizarBatismo_(pastor, null))
     return erro_('Confira a data de batismo.');
-  if (achar_('Usuarios', 'email', pastor.email)) return { ok: false, ja_cadastrado: true, erro: 'Ja existe cadastro com este e-mail. Use Entrar.' };
+  if (achar_('Usuarios', 'email', String(pastor.email).trim())) return erroJaCadastrado_();
   var problema = conferirCodigo_(d.destino_autenticacao, d.codigo_autenticacao, 'cadastro');
   if (problema) return erro_(problema);
   var tipo = d.codigo_matriz ? 'filial' : 'matriz';
@@ -519,9 +582,11 @@ function cadastrarIgreja_(d) {
   // sem escolha de permissao: papel enviado no pedido e ignorado.
   pastor.papel = 'administrador';
   var u = criarUsuario_(igreja.id, pastor, 'administrador');
-  var avisoWhats = null; try { avisoWhats = avisarCadastroNovo_(igreja, u, 'igreja'); } catch (eAviso) { /* aviso isolado (v1.6.28): nao derruba o cadastro */ }
-  return { ok: true, token: novaSessao_(u.id), usuario: publicoUsuario_(u, true),
-           igreja: publicoIgreja_(igreja, true), cadastro_feito: true, aviso_whatsapp: avisoWhats };
+  var avisoWhats = avisarCadastroNovoSeguro_(igreja, u, 'igreja');
+  return { ok: true, cadastro_feito: true,
+           mensagem: 'Seja bem-vindo(a)! Igreja cadastrada. Agora e so entrar.',
+           token: novaSessao_(u.id), usuario: publicoUsuario_(u, true),
+           igreja: publicoIgreja_(igreja, true), aviso_whatsapp: avisoWhats };
 }
 function entrar_(d) {
   var u = achar_('Usuarios', 'email', String(d.email || '').trim());
@@ -543,24 +608,41 @@ function redefinirSenha_(d) {
 function igrejaPorConvite_(d) {
   var ig = achar_('Igrejas', 'codigo_convite', String(d.codigo_convite || '').trim());
   if (!ig) return erro_('Codigo de convite nao confere.');
-  return { ok: true, igreja: { id: ig.id, nome: ig.nome, endereco: ig.endereco || '', endereco_rua: ig.endereco_rua || '', endereco_numero: ig.endereco_numero || '', endereco_complemento: ig.endereco_complemento || '', endereco_cep: ig.endereco_cep || '', endereco_bairro: ig.endereco_bairro || '', endereco_cidade: ig.endereco_cidade || '', endereco_estado: ig.endereco_estado || '', cidade: ig.endereco_cidade || '', estado: ig.endereco_estado || '', logo_url: ig.logo_url || '' } };
+  // Cidade e endereco completo montados dos campos cadastrados:
+  // o campo pronto 'endereco' pode estar vazio/incompleto em
+  // cadastro antigo, e a tela Sou membro mostrava so o nome.
+  return { ok: true, igreja: { id: ig.id, nome: ig.nome,
+    endereco: montarEndereco_(ig), logo_url: ig.logo_url || '',
+    endereco_rua: ig.endereco_rua || '',
+    endereco_numero: ig.endereco_numero || '',
+    endereco_complemento: ig.endereco_complemento || '',
+    endereco_cep: ig.endereco_cep || '',
+    endereco_bairro: ig.endereco_bairro || '',
+    endereco_cidade: ig.endereco_cidade || '',
+    endereco_estado: ig.endereco_estado || '' } };
 }
 function cadastrarMembro_(d) {
   var ig = achar_('Igrejas', 'codigo_convite', String(d.codigo_convite || '').trim());
   if (!ig) return erro_('Codigo de convite nao confere.');
   if (!d.nome || !d.email || !d.senha) return erro_('Preencha nome, e-mail e senha.');
-    // CPF e RG opcionais (v1.6.27).
-    var cpfMembro = String(d.cpf || '').replace(/[^0-9]/g, '');
+  // CPF e RG sao opcionais no cadastro do membro: pode cadastrar sem
+  // os dois (ou so com um deles) e preencher depois em Meus dados.
+  // Se o CPF vier preenchido, tem que vir com 11 numeros.
+  var cpfMembro = String(d.cpf || '').replace(/[^0-9]/g, '');
   if (cpfMembro && cpfMembro.length !== 11)
-    return erro_('Digite o CPF com 11 numeros.');
+    return erro_('Digite o CPF com 11 numeros ou deixe em branco.');
+  d.cpf = cpfMembro;
+  d.rg = String(d.rg || '').trim();
   if (!normalizarBatismo_(d, null))
     return erro_('Confira a data de batismo.');
-  if (achar_('Usuarios', 'email', d.email)) return { ok: false, ja_cadastrado: true, erro: 'Ja existe cadastro com este e-mail. Use Entrar.' };
+  if (achar_('Usuarios', 'email', String(d.email).trim())) return erroJaCadastrado_();
   d.funcao = 'membro'; // funcao eclesiastica so o administrador define depois
   var u = criarUsuario_(ig.id, d, 'membro');
-  var avisoWhatsMembro = null; try { avisoWhatsMembro = avisarCadastroNovo_(ig, u, 'membro'); } catch (eAviso) { /* aviso isolado (v1.6.28): nao derruba o cadastro */ }
-  return { ok: true, token: novaSessao_(u.id), usuario: publicoUsuario_(u, true),
-           igreja: publicoIgreja_(ig, false), cadastro_feito: true, aviso_whatsapp: avisoWhatsMembro };
+  var avisoWhatsMembro = avisarCadastroNovoSeguro_(ig, u, 'membro');
+  return { ok: true, cadastro_feito: true,
+           mensagem: 'Seja bem-vindo(a)! Cadastro feito. Agora e so entrar.',
+           token: novaSessao_(u.id), usuario: publicoUsuario_(u, true),
+           igreja: publicoIgreja_(ig, false), aviso_whatsapp: avisoWhatsMembro };
 }
 
 // Igrejas que o usuario alcanca: matriz ve ela + filiais; filial so ela.
@@ -797,9 +879,13 @@ function paginaConvite_(codigo) {
       + '<meta name="viewport" content="width=device-width, initial-scale=1">'
       + '<title>Convite - ' + escaparHtml_(ig.nome) + '</title></head>'
       + '<body style="' + estilo + '"><div style="' + cartao + '">'
-      + '<p style="color:#5B6B7B;margin:0">Voc\u00ea foi convidado para o aplicativo</p>'
-      + '<h1 style="color:#215F9A;margin:8px 0">Gestor Church</h1>'
-      + '<h2 style="margin:18px 0 4px">' + escaparHtml_(ig.nome) + '</h2>'
+      + (ig.logo_url && logoValida_(ig.logo_url)
+          ? '<img src="' + escaparHtml_(ig.logo_url) + '" alt="" '
+            + 'style="max-width:170px;max-height:170px;object-fit:contain">'
+          : '')
+      + '<h1 style="color:#215F9A;margin:10px 0 4px;font-size:30px">'
+      + escaparHtml_(ig.nome) + '</h1>'
+      + '<p style="color:#5B6B7B;margin:0">Aplicativo Gestor Church</p>'
       + '<p style="color:#5B6B7B;margin:0 0 18px">' + escaparHtml_(ig.endereco) + '</p>'
       + '<p style="font-size:16px">Ao se cadastrar pelo aplicativo, voc\u00ea entra '
       + 'automaticamente no rol de membros desta igreja.</p>'
@@ -934,7 +1020,9 @@ function ehLiderAlgumaCelula_(u) {
 }
 function podeVerMensagemCelula_(u, c) {
   if (!u || !c || idsAlcancaveis_(u).indexOf(c.igreja_id) < 0) return false;
-  return ehGestor_(u) || ehLiderAlgumaCelula_(u);
+  // Um botao so, na celula onde a pessoa e lider/vice-lider registrada.
+  // Lider de outra celula nao ve nem baixa a mensagem desta.
+  return ehGestor_(u) || ehLiderCelula_(u, c);
 }
 // Link direto de download: o link /view abre o aplicativo do Drive no
 // Android e pede "Selecionar uma conta" do Google. O download direto
@@ -1006,10 +1094,13 @@ function publicoCelula_(u, c) {
     status: c.status, criado_em: c.criado_em,
     sou_lider: ehLiderPrincipalCelula_(u, c),
     sou_lider_ou_vice: ehLiderCelula_(u, c),
-    // Editar a celula: so o gestor (administrador/auxiliar) e o lider
-    // daquela celula. Vice-lider le a palavra, mas nao edita; lider de
-    // outra celula e pastor sem gestao tambem nao editam esta.
-    pode_editar: ehGestor_(u) || ehLiderPrincipalCelula_(u, c),
+    // Editar a celula: so o lider daquela celula, onde foi registrado.
+    // Vice-lider le a palavra, mas nao edita; lider de outra celula nao.
+    pode_editar: ehLiderPrincipalCelula_(u, c),
+    // Membros da celula (v1.6.8): gerenciar e so do lider principal
+    // daquela celula; o total vai para todos, sem expor quem sao.
+    pode_gerenciar_membros: ehLiderPrincipalCelula_(u, c),
+    total_membros: totalMembrosCelula_(c),
     pode_ver_mensagem: pode,
     tem_mensagem: pode && mensagensDaCelula_(c.id).length > 0 };
   // Arquivos/mensagens antigas e ids de lideranca so para quem pode ver a
@@ -1085,21 +1176,14 @@ function cadastrarCelula_(u, d) {
 function atualizarCelula_(u, d) {
   var c = celulaAlcancavel_(u, d.celula_id || d.id);
   if (!c) return erro_('Celula nao encontrada.');
-  var gestao = ehGestor_(u);
-  // So o gestor e o lider DAQUELA celula editam. Vice-lider mantem a
-  // leitura da palavra; lider de outra celula nao edita esta.
-  if (!gestao && !ehLiderPrincipalCelula_(u, c))
-    return erro_('Só o gestor e o líder desta célula editam esta célula.');
+  // Alterar dados da celula: so o lider DAQUELA celula, onde foi
+  // registrado. Vice-lider, lider de outra celula e gestor sem ser
+  // lider desta celula nao editam.
+  if (!ehLiderPrincipalCelula_(u, c))
+    return erro_('Só o líder desta célula edita esta célula.');
   if (!String(d.nome || '').trim()) return erro_('Informe o nome da celula.');
   var dados = dadosCelula_(u, d);
   if (dados.erro) return erro_(dados.erro);
-  if (!gestao) {
-    // Troca de lider/vice-lider (e arquivos) continua so da gestao.
-    dados.lider = c.lider; dados.lider_id = c.lider_id || '';
-    dados.vice_lider = c.vice_lider || '';
-    dados.vice_lider_id = c.vice_lider_id || '';
-    dados.arquivos = c.arquivos || '';
-  }
   // Copias duplicadas da mesma celula recebem a mesma edicao, para a
   // duplicidade nao voltar a aparecer na lista depois de editar.
   var copias = idsEquivalentesCelula_(c);
@@ -1261,6 +1345,178 @@ function lerMensagemCelula_(u, d) {
            mensagens: mensagensDaCelula_(c.id, false, true) };
 }
 
+function baixarPdfCelula_(u, d) {
+  var m = achar_('MensagensCelula', 'id', d.mensagem_id || d.id || '');
+  if (!m || !m.pdf_id) return erro_('PDF nao encontrado.');
+  var c = celulaAlcancavel_(u, m.celula_id);
+  if (!c || !podeVerMensagemCelula_(u, c))
+    return erro_('A mensagem da celula e so para o lider e o vice-lider.');
+  try {
+    var arquivo = DriveApp.getFileById(String(m.pdf_id));
+    var bytes = arquivo.getBlob().getBytes();
+    if (bytes.length > LIMITE_PDF_CELULA_BYTES)
+      return erro_('O PDF passa de 10 MB.');
+    return { ok: true, pdf_nome: m.pdf_nome || arquivo.getName(),
+             pdf_base64: Utilities.base64Encode(bytes) };
+  } catch (e) { return erro_('Nao consegui abrir o PDF. Tente de novo.'); }
+}
+
+// ---------- membros da celula (v1.6.8) ----------
+// Quem gerencia e SOMENTE o lider principal daquela celula, onde foi
+// registrado (ehLiderPrincipalCelula_). Vice-lider, lider de outra
+// celula, gestor e administrador que nao seja o lider principal desta
+// celula sao recusados aqui no servidor, nao so escondendo o botao.
+// Disponiveis: membros cadastrados da MESMA igreja da celula ainda nao
+// adicionados. Copias duplicadas da mesma celula contam como uma so,
+// igual as mensagens (idsEquivalentesCelula_).
+function linhasMembrosCelula_(c) {
+  var ids = idsEquivalentesCelula_(c);
+  var vistos = {};
+  return linhas_('MembrosCelula').filter(function (m) {
+    if (ids.indexOf(String(m.celula_id)) < 0) return false;
+    var chave = String(m.usuario_id || '') || ('visitante:' + String(m.id || ''));
+    if (vistos[chave]) return false;
+    vistos[chave] = true;
+    return true;
+  });
+}
+function totalMembrosCelula_(c) { return linhasMembrosCelula_(c).length; }
+// Porta unica das tres rotas: celula alcancavel + lider principal dela.
+function celulaDoLiderPrincipal_(u, d) {
+  var c = celulaAlcancavel_(u, d.celula_id);
+  if (!c) return { erro: 'Celula nao encontrada.' };
+  if (!ehLiderPrincipalCelula_(u, c))
+    return { erro: 'Só o líder principal desta célula pode gerenciar os membros dela.' };
+  return { celula: c };
+}
+function ordenarPorNome_(lista) {
+  return lista.sort(function (a, b) {
+    var na = normalizarNome_(a.nome), nb = normalizarNome_(b.nome);
+    return na < nb ? -1 : (na > nb ? 1 : 0);
+  });
+}
+// Resposta das tres rotas (adicionar/remover devolvem a lista ja
+// atualizada, para o aplicativo nao precisar de outra chamada).
+function igrejasDaCelula_(c) {
+  // Pessoas da igreja da celula: a propria igreja, a matriz dela e as
+  // filiais da mesma matriz (cadastro pode estar na matriz e a celula
+  // na filial, ou o contrario - filtro so por igreja_id exato deixava
+  // a lista de disponiveis vazia).
+  var ids=[String(c.igreja_id||'').trim()];
+  var ig=achar_('Igrejas','id',c.igreja_id);
+  var matriz=ig ? String(ig.matriz_id||ig.id||'').trim() : '';
+  if(matriz && ids.indexOf(matriz)<0) ids.push(matriz);
+  linhas_('Igrejas').forEach(function(x){
+    if(matriz && String(x.matriz_id||'').trim()===matriz && ids.indexOf(String(x.id).trim())<0)
+      ids.push(String(x.id).trim());
+  });
+  return ids;
+}
+function payloadMembrosCelula_(c) {
+  var linhas = linhasMembrosCelula_(c);
+  var jaEstao = {};
+  var membros = linhas.map(function (m) {
+    if (m.usuario_id) jaEstao[String(m.usuario_id)] = true;
+    var usuario = m.usuario_id ? achar_('Usuarios', 'id', m.usuario_id) : null;
+    var visitante = !m.usuario_id || m.visitante === true || m.visitante === 'SIM';
+    return { id: m.id, usuario_id: m.usuario_id || '',
+             nome: (usuario && usuario.nome) || m.nome || '',
+             telefone: m.telefone || (usuario && usuario.telefone) || '',
+             visitante: visitante,
+             funcao: visitante ? 'visitante' : ((usuario && usuario.funcao) || '') };
+  });
+  var igrejas = igrejasDaCelula_(c);
+  var disponiveis = linhas_('Usuarios').filter(function (m) {
+    return igrejas.indexOf(String(m.igreja_id||'').trim()) >= 0 &&
+           String(m.nome||'').trim() && !jaEstao[String(m.id)];
+  }).map(function (m) {
+    return { id: m.id, nome: m.nome, funcao: m.funcao || '' };
+  });
+  return { ok: true, celula: { id: c.id, nome: c.nome },
+           membros: ordenarPorNome_(membros),
+           disponiveis: ordenarPorNome_(disponiveis) };
+}
+function listarMembrosCelula_(u, d) {
+  var achada = celulaDoLiderPrincipal_(u, d);
+  if (achada.erro) return erro_(achada.erro);
+  return payloadMembrosCelula_(achada.celula);
+}
+function adicionarMembroCelula_(u, d) {
+  var achada = celulaDoLiderPrincipal_(u, d);
+  if (achada.erro) return erro_(achada.erro);
+  var c = achada.celula;
+  var alvo = achar_('Usuarios', 'id', d.usuario_id || '');
+  if (!alvo || igrejasDaCelula_(c).indexOf(String(alvo.igreja_id||'').trim()) < 0)
+    return erro_('Membro não encontrado entre os cadastrados desta igreja.');
+  var jaEsta = linhasMembrosCelula_(c).some(function (m) {
+    return String(m.usuario_id) === String(alvo.id);
+  });
+  if (jaEsta) return erro_('Este membro já está nesta célula.');
+  // inserir_ ja limpa o cache de linhas e invalida o CacheService.
+  inserir_('MembrosCelula', { id: uid_(), celula_id: c.id,
+    igreja_id: c.igreja_id, usuario_id: alvo.id, nome: alvo.nome,
+    adicionado_por: u.id, criado_em: agoraISO_() });
+  var resposta = payloadMembrosCelula_(c);
+  resposta.mensagem = alvo.nome + ' entrou na célula ' + c.nome + '.';
+  return resposta;
+}
+// Visitante (v1.6.10): pessoa que frequenta a celula mas nao e da
+// igreja. Cadastro simples nome/telefone pelo lider principal daquela
+// celula; entra na lista de membros marcado visitante, sem virar
+// usuario/membro da igreja.
+function cadastrarVisitanteCelula_(u, d) {
+  var achada = celulaDoLiderPrincipal_(u, d);
+  if (achada.erro) return erro_(achada.erro);
+  var c = achada.celula;
+  var nome = String(d.nome || '').trim();
+  var telefone = String(d.telefone || '').trim();
+  if (!nome) return erro_('Informe o nome do visitante.');
+  if (telefone && telefone.replace(/\D/g, '').length < 8)
+    return erro_('Confira o telefone do visitante.');
+  var jaEsta = linhasMembrosCelula_(c).some(function (m) {
+    return !m.usuario_id &&
+      normalizarNome_(m.nome) === normalizarNome_(nome) &&
+      String(m.telefone || '').replace(/\D/g, '') ===
+        telefone.replace(/\D/g, '');
+  });
+  if (jaEsta) return erro_('Este visitante já está nesta célula.');
+  inserir_('MembrosCelula', { id: uid_(), celula_id: c.id,
+    igreja_id: c.igreja_id, usuario_id: '', nome: nome,
+    adicionado_por: u.id, criado_em: agoraISO_(),
+    telefone: telefone, visitante: 'SIM' });
+  var resposta = payloadMembrosCelula_(c);
+  resposta.mensagem = nome + ' (visitante) entrou na célula ' + c.nome + '.';
+  return resposta;
+}
+function removerMembroCelula_(u, d) {
+  var achada = celulaDoLiderPrincipal_(u, d);
+  if (achada.erro) return erro_(achada.erro);
+  var c = achada.celula;
+  var usuarioId = String(d.usuario_id || '');
+  var registroId = String(d.id || d.membro_id || '');
+  var ids = idsEquivalentesCelula_(c);
+  var linhas = linhas_('MembrosCelula').filter(function (m) {
+    return ids.indexOf(String(m.celula_id)) >= 0 &&
+           ((usuarioId && String(m.usuario_id) === usuarioId) ||
+            (registroId && String(m.id) === registroId) ||
+            (usuarioId && String(m.id) === usuarioId));
+  });
+  if (!linhas.length) return erro_('Este membro não está nesta célula.');
+  var nome = linhas[0].nome || '';
+  // De baixo para cima, para o numero das linhas nao mudar no caminho;
+  // depois limpa o cache de linhas e invalida o CacheService, igual
+  // apagarMensagemCelula_.
+  linhas.map(function (m) { return m._linha; })
+    .sort(function (a, b) { return b - a; })
+    .forEach(function (linha) { aba_('MembrosCelula').deleteRow(linha); });
+  delete CACHE_LINHAS_['MembrosCelula'];
+  invalidarCache_();
+  var resposta = payloadMembrosCelula_(c);
+  resposta.mensagem = (nome ? nome + ' saiu' : 'Membro removido') +
+                      ' da célula ' + c.nome + '.';
+  return resposta;
+}
+
 
 // ---------- listas reutilizaveis + painel completo (v1.5.0) ----------
 // Uma chamada so traz tudo que o painel e as abas precisam. Antes cada
@@ -1309,6 +1565,9 @@ function avisos_(u, ids) {
       // nao ve no sininho nem na janela flutuante.
       if (a.destino === 'administradores' &&
           (!u || u.papel !== 'administrador')) return false;
+      // Boas-vindas pessoal: so a pessoa do cadastro ve o aviso dela.
+      if (String(a.destino || '').indexOf('usuario:') === 0 &&
+          (!u || a.destino !== 'usuario:' + u.id)) return false;
       return true;
     })
     .sort(function (a, b) { return String(a.criado_em) < String(b.criado_em) ? 1 : -1; })
@@ -1500,9 +1759,14 @@ function doPost(e) {
     if (acao === 'atualizar_celula') return json_(atualizarCelula_(u, d));
     if (acao === 'postar_mensagem_celula') return json_(postarMensagemCelula_(u, d));
     if (acao === 'ler_mensagem_celula') return json_(lerMensagemCelula_(u, d));
+    if (acao === 'baixar_pdf_celula') return json_(baixarPdfCelula_(u, d));
     if (acao === 'editar_mensagem_celula') return json_(editarMensagemCelula_(u, d));
     if (acao === 'apagar_mensagem_celula') return json_(apagarMensagemCelula_(u, d));
     if (acao === 'apagar_mensagens_celula') return json_(apagarMensagensCelula_(u, d));
+    if (acao === 'listar_membros_celula') return json_(listarMembrosCelula_(u, d));
+    if (acao === 'adicionar_membro_celula') return json_(adicionarMembroCelula_(u, d));
+    if (acao === 'remover_membro_celula') return json_(removerMembroCelula_(u, d));
+    if (acao === 'cadastrar_visitante_celula') return json_(cadastrarVisitanteCelula_(u, d));
     if (acao === 'ler_textos') return json_(textos_(u, ids));
     if (acao === 'salvar_texto') {
       // Nossa Historia: so o administrador posta/edita.
