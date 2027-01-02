@@ -803,7 +803,7 @@ function telaCadastrarMembro(codigoConvite, igrejaConvite) {
         // Terminou o cadastro: transfere para a tela de login.
         oferecerAvisoWhatsApp(json, function () {
           irParaLoginAposCadastro(emailCadastro,
-            'Cadastro feito! Agora é só entrar com seu e-mail e senha.');
+            'Seja bem-vindo(a)! Cadastro feito. Agora é só entrar com seu e-mail e senha.');
         });
       }).catch(function (e) {
         if (erroCadastroJaFeito(e))
@@ -895,7 +895,7 @@ function telaCadastrarIgreja() {
       document.getElementById('btn-ir-entrar').onclick = function () {
         oferecerAvisoWhatsApp(json, function () {
           irParaLoginAposCadastro(emailPastor,
-            'Igreja cadastrada! Agora é só entrar com seu e-mail e senha.');
+            'Seja bem-vindo(a)! Igreja cadastrada. Agora é só entrar com seu e-mail e senha.');
         });
       };
     }).catch(function (e) {
@@ -918,8 +918,17 @@ function avisosVistos() {
 function avisoVisivel(a) {
   if (!a) return false;
   if (a.destino === 'administradores' && !ehAdmin()) return false;
+  /* Boas-vindas pessoal (v1.6.33): destino 'usuario:<id>' so aparece
+     para a propria pessoa do cadastro. */
+  if (String(a.destino || '').indexOf('usuario:') === 0 &&
+      (!estado.usuario ||
+       a.destino !== 'usuario:' + estado.usuario.id)) return false;
   return !!((a.titulo || '').trim() || (a.texto || '').trim() ||
     (a.imagem || '').trim() || (a.link_whatsapp || '').trim());
+}
+function avisoBoasVindasPessoal(a) {
+  return !!(a && estado.usuario &&
+    a.destino === 'usuario:' + estado.usuario.id);
 }
 function avisoContaNoSininho(a) {
   if (!avisoVisivel(a)) return false;
@@ -1121,7 +1130,10 @@ function atualizarPainel() {
       contador.textContent = totalSininho;
       contador.hidden = !totalSininho;
     }
-    if (novos.length && !ehGestor()) mostrarAvisoFlutuante(novos[0]);
+    var flutuante = novos.filter(function (a) {
+      return !ehGestor() || avisoBoasVindasPessoal(a);
+    })[0];
+    if (flutuante) mostrarAvisoFlutuante(flutuante);
     if (mudou && document.getElementById('btn-sininho')) telaPainel();
   }).catch(function () {
     // Servidor antigo sem painel_completo: caminho anterior.
@@ -1137,8 +1149,13 @@ function mostrarAvisoFlutuante(avisoNovo) {
   var fundo = document.createElement('div');
   fundo.className = 'flutuante-fundo';
   fundo.innerHTML =
-    '<div class="flutuante"><h2>Aviso</h2>' +
+    '<div class="flutuante"><h2>' +
+    esc(avisoNovo.titulo || 'Aviso') + '</h2>' +
     (avisoNovo.texto ? '<p>' + esc(avisoNovo.texto) + '</p>' : '') +
+    (avisoNovo.link_whatsapp && avisoBoasVindasPessoal(avisoNovo) ?
+      '<a class="botao-link botao-verde" target="_blank" rel="noopener" ' +
+      'href="' + esc(avisoNovo.link_whatsapp) + '">' +
+      'Falar com a igreja no WhatsApp</a>' : '') +
     (avisoNovo.imagem ?
       '<img class="imagem-aviso" src="' + esc(avisoNovo.imagem) + '" alt="">' :
       '') +
@@ -1421,10 +1438,12 @@ function telaAvisos() {
       return '<div class="item-lista aviso-card">' +
         (a.titulo ? '<p><b>' + esc(a.titulo) + '</b></p>' : '') +
         (a.texto ? '<p>' + esc(a.texto) + '</p>' : '') +
-        (a.link_whatsapp && ehAdmin() ?
+        (a.link_whatsapp && (ehAdmin() || avisoBoasVindasPessoal(a)) ?
           '<a class="botao-link botao-verde" target="_blank" ' +
           'rel="noopener" href="' + esc(a.link_whatsapp) + '">' +
-          'Falar no WhatsApp</a>' : '') +
+          (avisoBoasVindasPessoal(a) ?
+            'Falar com a igreja no WhatsApp' : 'Falar no WhatsApp') +
+          '</a>' : '') +
         (a.imagem ?
           '<img class="imagem-aviso" src="' + esc(a.imagem) + '" alt="">' :
           '') +
