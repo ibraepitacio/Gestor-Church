@@ -108,14 +108,20 @@ button.item-lista { font-size: 16px; }
 .selecionar-mensagem input { width: 24px; height: 24px; margin: 0; }
 .topo-painel { position: relative; padding: 0 56px; text-align: center; }
 .topo-painel h1 { margin-bottom: 12px; }
-/* Rodape em marca d'agua do painel: "Gestor Church" bem clarinho,
-   fixo na parte inferior, atras do conteudo e sem pegar toque. */
+/* Rodape clicavel do painel: "Sobre o sistema" bem clarinho e fixo
+   na parte inferior, abrindo a tela do sistema. */
 .rodape-marca {
   position: fixed; left: 50%;
-  bottom: calc(env(safe-area-inset-bottom) + 10px);
+  bottom: calc(env(safe-area-inset-bottom) + 2px);
   transform: translateX(-50%);
-  margin: 0; font-size: 13px; color: var(--cinza);
-  opacity: .38; pointer-events: none; z-index: 0; white-space: nowrap;
+  margin: 0; padding: 10px 16px; width: auto;
+  background: transparent; border: 0; box-shadow: none;
+  font-size: 13px; font-weight: 400; color: var(--cinza);
+  opacity: .55; cursor: pointer; z-index: 5; white-space: nowrap;
+}
+.sobre-sistema { text-align: center; padding: 12px 4px; }
+.sobre-sistema .sobre-nome {
+  color: var(--azul); font-size: 24px; font-weight: 800; margin-bottom: 4px;
 }
 .identidade-igreja { text-align: center; margin: 10px 0 4px; }
 .logo-igreja-destaque {

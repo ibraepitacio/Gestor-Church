@@ -1,7 +1,7 @@
 'use strict';
 /* Gestor Church para iPhone (PWA instalável pela tela inicial).
    Mesmo servidor e mesmo banco de dados do aplicativo Android. */
-var VERSAO_PROGRAMA = '1.6.36';
+var VERSAO_PROGRAMA = '1.6.37';
 var FUNDACAO = 'dez. 2026';
 var URL_IPHONE = 'https://ibraepitacio.github.io/Gestor-Church/';
 var URL_SERVIDOR = 'https://script.google.com/macros/s/AKfycbzmh74elPycpp75x_QKjls0f22DMYm4CkpWSpWBPdGao9GS5LuMo7Z0MJvYXO6UAvCM/exec';
@@ -1012,6 +1012,23 @@ function ligarLembreteCadastro() {
   var btn = document.getElementById('btn-completar-cadastro');
   if (btn) btn.onclick = telaMeusDados;
 }
+/* Sobre o sistema: nome, versao, fundacao e descricao, aberto pelo
+   rodape clicavel do painel (pedido do Reginaldo). */
+function telaSobreSistema() {
+  tela(
+    '<h1>Sobre o sistema</h1>' +
+    '<div class="sobre-sistema">' +
+    '<p class="sobre-nome">Gestor Church</p>' +
+    '<p class="cinza">Versão v' + VERSAO_PROGRAMA +
+    ' · desde ' + FUNDACAO + '</p>' +
+    '<p>Sistema de gestão e cadastro de membros da igreja: ' +
+    'igreja e filiais, membros e carteirinha, células, avisos e ' +
+    'atividades, dízimo, oferta e fluxo de caixa, no mesmo ' +
+    'aplicativo para a gestão e para os membros.</p></div>' +
+    botaoVoltar()
+  );
+  ligarVoltar(telaPainel);
+}
 function telaPainel() {
   var u = estado.usuario || {};
   var ig = estado.igreja || {};
@@ -1070,16 +1087,17 @@ function telaPainel() {
     'Nossa História</button>' +
     '<button type="button" class="botao-claro" id="btn-visao">' +
     'Nossa Visão e Missão</button></div></div>' +
-    /* Rodape em marca d'agua: nome, versao e fundacao do sistema,
-       bem clarinhos na parte inferior, sem pegar toque. */
-    '<p class="rodape-marca" aria-hidden="true">Gestor Church v' +
-    VERSAO_PROGRAMA + ' desde ' + FUNDACAO + '</p>'
+    /* Rodape clicavel: "Sobre o sistema" bem clarinho na parte
+       inferior, abrindo nome, versao, fundacao e descricao. */
+    '<button type="button" class="rodape-marca" id="btn-sobre-sistema">' +
+    'Sobre o sistema</button>'
   );
   var ligar = function (id, fn) {
     var el = document.getElementById(id);
     if (el) el.onclick = fn;
   };
   ligar('btn-sininho', telaAvisos);
+  ligar('btn-sobre-sistema', telaSobreSistema);
   ligarLembreteCadastro();
   if (cadastroIncompleto()) {
     var contadorInicial = document.getElementById('contador-avisos');
