@@ -369,7 +369,7 @@ function usarQrPixPadrao() {
   if (nome.indexOf('batista da redencao') >= 0) return true;
   return !String(estado.igreja.chave_pix || '').trim();
 }
-function mostrarQr(el, conteudo) {
+function mostrarQr(el, conteudo, alt, reserva) {
   el.innerHTML = '';
   try {
     var qr = qrcode(0, 'M');
@@ -377,9 +377,9 @@ function mostrarQr(el, conteudo) {
     qr.make();
     el.innerHTML = qr.createImgTag(6, 12);
     var img = el.querySelector('img');
-    if (img) img.alt = 'QR Code Pix';
+    if (img) img.alt = alt || 'QR Code Pix';
   } catch (e) {
-    el.innerHTML = '<p>Use o botão Copiar código Pix.</p>';
+    el.innerHTML = '<p>' + (reserva || 'Use o botão Copiar código Pix.') + '</p>';
   }
 }
 
@@ -556,7 +556,13 @@ function instaladoNaTelaInicial() {
 function telaInicial() {
   var params = new URLSearchParams(location.search);
   var convite = params.get('convite');
-  if (convite && params.get('android')) { telaConviteAndroid(convite); return; }
+  /* QR Code do convite abre este mesmo link em qualquer celular:
+     Android cai na tela de baixar/abrir o aplicativo, iPhone cai
+     direto no cadastro. */
+  if (convite && (params.get('android') ||
+      /Android/i.test(navigator.userAgent))) {
+    telaConviteAndroid(convite); return;
+  }
   if (convite) { telaSouMembro(convite); return; }
   tela(
     '<img class="logo-app" src="icons/logo-gestor-church.png" ' +
@@ -1406,6 +1412,10 @@ function telaConvidar() {
     '\nSe precisar, o código de convite é: ' + codigo;
   tela(
     '<h1>Convidar membros</h1>' +
+    '<p class="centro"><b>QR Code do convite</b></p>' +
+    '<div class="qr" id="qr-convite"></div>' +
+    '<p class="cinza centro">Aponte a câmera do celular para ' +
+    'escanear e fazer o cadastro nesta igreja.</p>' +
     '<div class="cartao"><p class="centro"><b>' + esc(codigo) +
     '</b></p></div>' +
     '<p><b>Link para Android:</b><br><span class="cinza">' +
@@ -1420,6 +1430,8 @@ function telaConvidar() {
     'Copiar código</button>' + botaoVoltar()
   );
   ligarVoltar(telaPainel);
+  mostrarQr(document.getElementById('qr-convite'), linkIphone,
+    'QR Code do convite', 'Use o link de convite abaixo.');
   document.getElementById('btn-compartilhar').onclick = function () {
     compartilhar(mensagem);
   };
