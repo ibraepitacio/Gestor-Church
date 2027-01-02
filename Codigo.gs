@@ -245,7 +245,7 @@ function publicoIgreja_(ig, comCodigos) {
     endereco_rua: ig.endereco_rua || '', endereco_numero: ig.endereco_numero || '',
     endereco_complemento: ig.endereco_complemento || '',
     endereco_cep: ig.endereco_cep || '', endereco_bairro: ig.endereco_bairro || '',
-    endereco_cidade: ig.endereco_cidade || '', endereco_estado: ig.endereco_estado || '',
+    endereco_cidade: ig.endereco_cidade || '', endereco_estado: ig.endereco_estado || '', cidade: ig.endereco_cidade || '', estado: ig.endereco_estado || '',
     rede_facebook: ig.rede_facebook || '', rede_instagram: ig.rede_instagram || '',
     rede_youtube: ig.rede_youtube || '', rede_tiktok: ig.rede_tiktok || '',
     rede_whatsapp: ig.rede_whatsapp || '' };
@@ -543,7 +543,7 @@ function redefinirSenha_(d) {
 function igrejaPorConvite_(d) {
   var ig = achar_('Igrejas', 'codigo_convite', String(d.codigo_convite || '').trim());
   if (!ig) return erro_('Codigo de convite nao confere.');
-  return { ok: true, igreja: { id: ig.id, nome: ig.nome, endereco: ig.endereco } };
+  return { ok: true, igreja: { id: ig.id, nome: ig.nome, endereco: ig.endereco || '', endereco_rua: ig.endereco_rua || '', endereco_numero: ig.endereco_numero || '', endereco_complemento: ig.endereco_complemento || '', endereco_cep: ig.endereco_cep || '', endereco_bairro: ig.endereco_bairro || '', endereco_cidade: ig.endereco_cidade || '', endereco_estado: ig.endereco_estado || '', cidade: ig.endereco_cidade || '', estado: ig.endereco_estado || '' } };
 }
 function cadastrarMembro_(d) {
   var ig = achar_('Igrejas', 'codigo_convite', String(d.codigo_convite || '').trim());
