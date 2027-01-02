@@ -1498,9 +1498,11 @@ function telaMembrosCelula(c) {
       membros.forEach(function (m) {
         var div = document.createElement('div');
         div.className = 'item-lista';
+        var visitante = !!(m.visitante || m.funcao === 'visitante');
         div.innerHTML = '<b>' + esc(m.nome || '') + '</b>' +
-          (m.funcao ? '<br>' + esc(rotuloDe(FUNCOES, m.funcao)) : '') +
-          (m.telefone ? '<br>' + esc(m.telefone) : '');
+          (visitante ? '<br>Visitante'
+            : (m.funcao ? '<br>' + esc(rotuloDe(FUNCOES, m.funcao)) : '')) +
+          (visitante && m.telefone ? '<br>' + esc(m.telefone) : '');
         var btn = document.createElement('button');
         btn.type = 'button';
         btn.className = classeBotao;
@@ -1518,6 +1520,36 @@ function telaMembrosCelula(c) {
     secao('Disponíveis para adicionar', disponiveis,
       'Nenhum membro disponível para adicionar.',
       'Adicionar', 'botao-verde botao-pequeno', '', true);
+    /* Visitante (v1.6.10): frequenta a célula, mas não é da igreja. */
+    var h2v = document.createElement('h2');
+    h2v.textContent = 'Cadastrar visitante';
+    area.appendChild(h2v);
+    var pv = document.createElement('p');
+    pv.className = 'cinza';
+    pv.textContent = 'Pessoa que frequenta a célula, mas não é da igreja.';
+    area.appendChild(pv);
+    var formV = document.createElement('div');
+    formV.innerHTML = campo('visitante-nome', 'Nome do visitante', 'text') +
+      campo('visitante-telefone', 'Telefone do visitante', 'tel');
+    area.appendChild(formV);
+    var btnV = document.createElement('button');
+    btnV.type = 'button';
+    btnV.className = 'botao-verde';
+    btnV.textContent = 'Cadastrar visitante';
+    btnV.onclick = function () {
+      var nomeV = document.getElementById('visitante-nome').value.trim();
+      var telV = document.getElementById('visitante-telefone').value.trim();
+      if (!nomeV) { erro(new Error('Informe o nome do visitante.')); return; }
+      ocupado(btnV, api('cadastrar_visitante_celula',
+        { celula_id: c.id, nome: nomeV, telefone: telV }))
+        .then(function () {
+          invalidarCache('listar_membros_celula');
+          invalidarCache('listar_celulas');
+          aviso(nomeV + ' (visitante) entrou na célula.');
+          return carregar();
+        }).catch(erro);
+    };
+    area.appendChild(btnV);
   }
   function carregar() {
     return api('listar_membros_celula', { celula_id: c.id })
