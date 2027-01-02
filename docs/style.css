@@ -29,6 +29,14 @@ h2 { color: var(--azul); font-size: 20px; margin: 22px 0 10px; }
 p { font-size: 16px; line-height: 1.45; }
 .cinza { color: var(--cinza); }
 .centro { text-align: center; }
+/* Conferencia visual da igreja do convite: faixa clarinha, sem cara
+   de botao forte e sem pegar toque; a igreja puxa automaticamente. */
+.conferencia-igreja {
+  margin: 4px 0 8px; padding: 12px 14px; text-align: center;
+  font-size: 16px; font-weight: 700; color: var(--azul);
+  background: #EAF2FA; border: 1px solid var(--borda);
+  border-radius: 14px; pointer-events: none; user-select: none;
+}
 label { display: block; font-weight: 600; font-size: 15px; margin: 14px 0 6px; }
 input, select, textarea {
   width: 100%; font-size: 17px; padding: 13px 14px;
@@ -117,6 +125,11 @@ button.item-lista { font-size: 16px; }
 .nome-igreja-destaque {
   color: var(--azul); font-size: 28px; font-weight: 800; line-height: 1.15;
 }
+.cidade-igreja {
+  text-align: center; font-size: 17px; font-weight: 700;
+  margin: 2px 0 0;
+}
+.endereco-igreja { margin-top: 2px; }
 .sininho {
   position: absolute; right: 0; top: 0; width: 48px; height: 48px;
   border-radius: 50%; background: #fff; border: 1px solid var(--borda);

@@ -498,6 +498,47 @@ function oferecerAvisoWhatsApp(json) {
    da igreja dela. Igreja ainda sem logo: entra a logo do Gestor
    Church, com o nome da igreja em destaque do mesmo jeito. Antes de
    identificar a igreja, so a logo do Gestor Church. */
+/* Cidade e endereco completo da igreja a partir dos campos
+   cadastrados (rua/numero/complemento/bairro/cidade/estado/CEP).
+   Nao depende so do campo pronto 'endereco', que pode estar vazio
+   ou incompleto em cadastro antigo: sem isso, na tela Sou membro
+   aparecia so o nome da igreja, sem cidade nem endereco. */
+function cidadeIgrejaTexto(ig) {
+  ig = ig || {};
+  var cidade = String(ig.endereco_cidade || '').trim();
+  var uf = String(ig.endereco_estado || '').trim();
+  if (!cidade) return uf;
+  return cidade + (uf ? '/' + uf : '');
+}
+function enderecoCompletoIgrejaTexto(ig) {
+  ig = ig || {};
+  var rua = String(ig.endereco_rua || '').trim();
+  var num = String(ig.endereco_numero || '').trim();
+  var comp = String(ig.endereco_complemento || '').trim();
+  var bairro = String(ig.endereco_bairro || '').trim();
+  var cidade = String(ig.endereco_cidade || '').trim();
+  var uf = String(ig.endereco_estado || '').trim();
+  var cep = String(ig.endereco_cep || '').replace(/[^0-9]/g, '');
+  if (!rua && !num && !comp && !bairro && !cidade && !uf && !cep)
+    return String(ig.endereco || '').trim();
+  var end = rua;
+  if (num) end += (end ? ', ' : '') + 'n\u00ba ' + num;
+  if (comp) end += (end ? ' - ' : '') + comp;
+  if (bairro) end += (end ? ', ' : '') + bairro;
+  if (cidade) end += (end ? ', ' : '') + cidade + (uf ? '/' + uf : '');
+  else if (uf) end += (end ? ', ' : '') + uf;
+  if (cep.length === 8) cep = cep.slice(0, 5) + '-' + cep.slice(5);
+  if (cep) end += (end ? ' - CEP ' : 'CEP ') + cep;
+  return end;
+}
+/* Abaixo do nome da igreja: cidade em destaque e endereco completo. */
+function cidadeEnderecoIgrejaHtml(ig) {
+  var cidade = cidadeIgrejaTexto(ig);
+  var endereco = enderecoCompletoIgrejaTexto(ig);
+  return (cidade ? '<p class="cidade-igreja">' + esc(cidade) + '</p>' : '') +
+    (endereco ? '<p class="cinza centro endereco-igreja">' +
+      esc(endereco) + '</p>' : '');
+}
 function identidadeIgrejaHtml(ig) {
   ig = ig || {};
   var logo = ig.logo_url || 'icons/logo-gestor-church.png';
@@ -549,8 +590,7 @@ function telaConviteAndroid(codigo) {
   api('igreja_por_convite', { codigo_convite: codigo }).then(function (j) {
     var area = document.getElementById('igreja-convite');
     if (area) area.innerHTML = identidadeIgrejaHtml(j.igreja) +
-      (j.igreja.endereco ? '<p class="cinza centro">' +
-        esc(j.igreja.endereco) + '</p>' : '');
+      cidadeEnderecoIgrejaHtml(j.igreja);
   }).catch(function () {});
 }
 
@@ -624,33 +664,47 @@ function telaSouMembro(codigo) {
     '<h1>Sou membro</h1>' +
     (codigo ? '<p class="cinza">Convite recebido! Confira a sua ' +
       'igreja abaixo.</p>'
-      : campo('codigo-convite', 'Código de convite da igreja', 'text', '') +
-        '<button type="button" id="btn-conferir">Conferir igreja</button>') +
+      : campo('codigo-convite', 'Código de convite da igreja', 'text', '')) +
+    // Conferencia visual, nao botao forte: a igreja e puxada
+    // automaticamente e esta faixa so chama para conferir abaixo.
+    '<p class="conferencia-igreja" aria-hidden="true">' +
+    'Verifique se é sua igreja 👇</p>' +
     '<div id="igreja-convite">' + identidadeIgrejaHtml(null) +
     '</div>' + botaoVoltar()
   );
   ligarVoltar(telaInicial);
   function conferir() {
-    var cod = codigo || valor('codigo-convite');
+    var cod = (codigo || valor('codigo-convite')).trim().toUpperCase();
     if (!cod) { aviso('Digite o código de convite.'); return; }
     api('igreja_por_convite', { codigo_convite: cod })
       .then(function (j) {
         var area = document.getElementById('igreja-convite');
         area.innerHTML =
           identidadeIgrejaHtml(j.igreja) +
-          (j.igreja.endereco ?
-            '<p class="cinza centro">' + esc(j.igreja.endereco) +
-            '</p>' : '') +
+          cidadeEnderecoIgrejaHtml(j.igreja) +
           '<button type="button" class="botao-verde" id="btn-minha-igreja">' +
-          'Esta é a minha igreja</button>';
+          'Cadastrar esta é minha Igreja</button>';
         document.getElementById('btn-minha-igreja').onclick = function () {
           telaCadastrarMembro(cod, j.igreja);
         };
       }).catch(erro);
   }
-  var btnConferir = document.getElementById('btn-conferir');
-  if (btnConferir) btnConferir.onclick = conferir;
-  if (codigo) conferir();
+  if (codigo) {
+    conferir();
+  } else {
+    // Codigo manual completo (CONVITE-XXXXXX) puxa a igreja sozinho,
+    // sem precisar tocar em botao nenhum.
+    var campoCodigo = document.getElementById('codigo-convite');
+    var ultimoCodigoBuscado = '';
+    if (campoCodigo) campoCodigo.addEventListener('input', function () {
+      var digitado = campoCodigo.value.trim().toUpperCase();
+      if (/^CONVITE-[A-Z0-9]{6}$/.test(digitado) &&
+          digitado !== ultimoCodigoBuscado) {
+        ultimoCodigoBuscado = digitado;
+        conferir();
+      }
+    });
+  }
 }
 function telaCadastrarMembro(codigoConvite, igrejaConvite) {
   tela(
