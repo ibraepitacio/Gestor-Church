@@ -824,10 +824,10 @@ function telaPainel() {
     redesHtml() +
     '<button type="button" class="botao-claro" id="btn-sair">Sair</button>' +
     '<div class="canto-inferior">' +
-    '<button type="button" class="botao-claro" id="btn-visao">' +
-    'Nossa Visão e Missão</button><br>' +
     '<button type="button" class="botao-claro" id="btn-historia">' +
-    'Nossa História</button></div>'
+    'Nossa História</button>' +
+    '<button type="button" class="botao-claro" id="btn-visao">' +
+    'Nossa Visão e Missão</button></div>'
   );
   var ligar = function (id, fn) {
     var el = document.getElementById(id);

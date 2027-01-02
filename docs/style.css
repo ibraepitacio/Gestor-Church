@@ -92,7 +92,7 @@ button:disabled { opacity: .55; }
   margin: 6px 0;
 }
 .linha-botoes { display: flex; gap: 12px; }
-.linha-botoes > * { flex: 1; }
+.linha-botoes > * { flex: 1 1 0; min-width: 0; min-height: 60px; }
 .cartao {
   background: #fff; border: 1px solid var(--borda); border-radius: 16px;
   padding: 16px; margin: 12px 0;
@@ -163,10 +163,12 @@ button.item-lista { font-size: 16px; }
   transition: transform .12s ease;
 }
 .redes a:active { transform: scale(.95); }
-.canto-inferior { text-align: right; margin-top: 26px; }
+/* Botoes lado a lado sempre simetricos: mesma largura e altura. */
+.canto-inferior { display: flex; gap: 12px; margin-top: 26px; }
 .canto-inferior button {
-  width: auto; display: inline-block; font-size: 15px; padding: 11px 16px;
-  margin: 5px 0 5px 8px;
+  flex: 1 1 0; min-width: 0; width: auto; min-height: 52px;
+  display: flex; align-items: center; justify-content: center;
+  text-align: center; font-size: 15px; padding: 8px; margin: 0;
 }
 .qr { text-align: center; margin: 16px 0; }
 .qr img, .qr canvas {
