@@ -1,36 +1,25 @@
-name: Servidor Gestor (extrair Codigo.gs do zip)
+name: Servidor Gestor diagnostico
 
 on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  servidor:
+  diag:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Extrair servidor do zip e commitar se mudou
+      - name: Diagnostico cliente x servidor
         run: |
-          set -e
-          unzip -l GestorChurch-codigo.zip
-          mkdir -p /tmp/codigo && unzip -o -q GestorChurch-codigo.zip -d /tmp/codigo
-          echo "=== arquivos .gs / appsscript no zip ==="
-          find /tmp/codigo -name "*.gs" -o -name "appsscript.json" | sort
-          GS=$(find /tmp/codigo -name "Codigo.gs" | head -1)
-          if [ -z "$GS" ]; then GS=$(find /tmp/codigo -name "*.gs" | head -1); fi
-          echo "GS encontrado: $GS"
-          if [ -n "$GS" ]; then
-            grep -n "visitante\|listar_membros\|pdf\|PDF\|disponiv" "$GS" | head -50 || true
-            head -5 "$GS"
-            cp "$GS" Codigo.gs
-          fi
-          AJ=$(find /tmp/codigo -name "appsscript.json" | head -1)
-          if [ -n "$AJ" ]; then cp "$AJ" appsscript.json; fi
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add Codigo.gs appsscript.json
-          git diff --cached --stat
-          git diff --cached --quiet || git commit -m "Servidor Gestor: Codigo.gs do zip v1.6.17 (visitante/PDF/disponiveis)"
-          git push
+          echo "=== ZIP .gs ==="
+          unzip -l GestorChurch-codigo.zip | grep -i "\.gs\|appsscript" || echo "sem .gs no zip"
+          echo "=== Codigo.gs: funcoes ==="
+          grep -n "^function " Codigo.gs
+          echo "=== Codigo.gs: rotas/acoes ==="
+          grep -n "acao\|case " Codigo.gs | head -120
+          echo "=== Cliente docs/app.js: chamadas api ==="
+          grep -n "api(" docs/app.js | head -120
+          echo "=== Cliente: visitante/pdf/membro_celula contexto ==="
+          grep -n -B2 -A6 "visitante\|baixar_pdf\|membro_celula\|igrejasDaCelula\|pode_gerenciar\|exportar.*pdf\|pdf" docs/app.js | head -300
