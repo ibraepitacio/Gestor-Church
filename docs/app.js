@@ -73,7 +73,11 @@ function api(acao, dados) {
       var json;
       try { json = JSON.parse(texto); }
       catch (e) { throw new Error('Resposta inesperada do servidor.'); }
-      if (!json.ok) throw new Error(json.erro || 'O servidor recusou o pedido.');
+      if (!json.ok) {
+        var falha = new Error(json.erro || 'O servidor recusou o pedido.');
+        falha.ja_cadastrado = !!json.ja_cadastrado;
+        throw falha;
+      }
       return json;
     })
     .catch(function (e) {
@@ -473,9 +477,12 @@ function imprimirCertificado() {
    link wa.me do gestor com a mensagem pronta; quem se cadastrou toca e
    envia pelo proprio WhatsApp. O gestor tambem recebe o aviso no
    sininho. */
-function oferecerAvisoWhatsApp(json) {
+function oferecerAvisoWhatsApp(json, depois) {
   var avisoWhats = json && json.aviso_whatsapp;
-  if (!avisoWhats || !avisoWhats.link) return;
+  if (!avisoWhats || !avisoWhats.link) {
+    if (depois) depois();
+    return;
+  }
   var fundo = document.createElement('div');
   fundo.className = 'flutuante-fundo';
   fundo.innerHTML =
@@ -489,10 +496,12 @@ function oferecerAvisoWhatsApp(json) {
   document.body.appendChild(fundo);
   fundo.querySelector('#btn-agora-nao').onclick = function () {
     document.body.removeChild(fundo);
+    if (depois) depois();
   };
   fundo.querySelector('a').onclick = function () {
     setTimeout(function () {
       if (fundo.parentNode) document.body.removeChild(fundo);
+      if (depois) depois();
     }, 300);
   };
 }
@@ -618,10 +627,31 @@ function entrarComSessao(json) {
   telaPainel();
   oferecerAvisoWhatsApp(json);
 }
-function telaEntrar() {
+/* Cadastro terminado (ou e-mail que ja tinha cadastro): nao guarda
+   sessao nem abre o painel; vai direto para a tela de login com o
+   e-mail preenchido. Sem isso, um erro depois de gravar fazia a pessoa
+   tentar cadastrar de novo e ouvir que o e-mail ja existia. */
+function irParaLoginAposCadastro(emailCadastro, mensagem) {
+  estado.token = '';
+  estado.usuario = null;
+  estado.igreja = null;
+  guardarSessao();
+  telaEntrar(emailCadastro || '', mensagem || '');
+}
+function erroCadastroJaFeito(e) {
+  if (e && e.ja_cadastrado) return true;
+  var t = String((e && e.message) || e || '').toLowerCase();
+  return t.indexOf('existe cadastro') >= 0 ||
+    t.indexOf('cadastro ja feito') >= 0 ||
+    t.indexOf('cadastro já feito') >= 0 ||
+    t.indexOf('ja cadastrado') >= 0 || t.indexOf('já cadastrado') >= 0;
+}
+function telaEntrar(emailPreenchido, mensagem) {
   tela(
     '<h1>Entrar</h1>' +
-    campo('email', 'E-mail', 'email', '', 'autocomplete="email"') +
+    (mensagem ? '<p class="cinza">' + esc(mensagem) + '</p>' : '') +
+    campo('email', 'E-mail', 'email', emailPreenchido || '',
+      'autocomplete="email"') +
     campoSenha('senha', 'Senha') +
     '<button type="button" id="btn-entrar">Entrar</button>' +
     '<button type="button" class="botao-claro" id="btn-esqueci">' +
@@ -732,8 +762,9 @@ function telaCadastrarMembro(codigoConvite, igrejaConvite) {
     campo('nascimento', 'Nascimento', 'date') +
     camposEndereco('end', {}) +
     escolha('atividade', 'Atividade', ATIVIDADES, 'louvor') +
-    campo('cpf', 'CPF', 'tel', '', 'inputmode="numeric"') +
-    campo('rg', 'RG') +
+    campo('cpf', 'CPF (opcional)', 'tel', '', 'inputmode="numeric"') +
+    campo('rg', 'RG (opcional)') +
+    '<p>CPF e RG podem ser preenchidos depois em Meus dados.</p>' +
     camposBatismo('mb', {}) +
     campoSenha('senha', 'Senha') +
     campoSenha('confirma-senha', 'Confirmar senha') +
@@ -742,6 +773,11 @@ function telaCadastrarMembro(codigoConvite, igrejaConvite) {
   );
   ligarVoltar(function () { telaSouMembro(codigoConvite); });
   document.getElementById('btn-cadastrar').onclick = function () {
+    var cpfNumeros = valor('cpf').replace(/[^0-9]/g, '');
+    if (cpfNumeros && cpfNumeros.length !== 11) {
+      aviso('Digite o CPF com 11 números ou deixe em branco.');
+      return;
+    }
     if (valor('senha') !== valor('confirma-senha')) {
       aviso('As senhas não conferem.');
       return;
@@ -751,12 +787,25 @@ function telaCadastrarMembro(codigoConvite, igrejaConvite) {
       nome: valor('nome'), telefone: valor('telefone'),
       email: valor('email'), nascimento: valor('nascimento'),
       atividade: valor('atividade'),
-      cpf: valor('cpf'), rg: valor('rg'), senha: valor('senha')
+      cpf: cpfNumeros, rg: valor('rg'), senha: valor('senha')
     };
     Object.assign(dados, lerEndereco('end'));
     Object.assign(dados, lerBatismo('mb'));
+    var emailCadastro = dados.email;
     ocupado(this, api('cadastrar_membro', dados))
-      .then(entrarComSessao).catch(erro);
+      .then(function (json) {
+        // Terminou o cadastro: transfere para a tela de login.
+        oferecerAvisoWhatsApp(json, function () {
+          irParaLoginAposCadastro(emailCadastro,
+            'Cadastro feito! Agora é só entrar com seu e-mail e senha.');
+        });
+      }).catch(function (e) {
+        if (erroCadastroJaFeito(e))
+          irParaLoginAposCadastro(emailCadastro,
+            'Seu cadastro já está feito. Agora é só entrar com seu ' +
+            'e-mail e senha.');
+        else erro(e);
+      });
   };
 }
 
@@ -818,12 +867,38 @@ function telaCadastrarIgreja() {
     };
     Object.assign(pastor, lerEndereco('pa'));
     Object.assign(pastor, lerBatismo('pa'));
+    var emailPastor = pastor.email;
     ocupado(this, api('cadastrar_igreja', {
       igreja: igreja, pastor: pastor,
       codigo_matriz: valor('codigo-matriz'),
       destino_autenticacao: valor('pa-email'),
       codigo_autenticacao: valor('codigo')
-    })).then(entrarComSessao).catch(erro);
+    })).then(function (json) {
+      // Mostra os codigos e transfere para a tela de login.
+      var nova = json.igreja || {};
+      tela(
+        '<h1>Igreja cadastrada!</h1>' +
+        '<p>Código da matriz: <b>' + esc(nova.codigo_matriz || '') +
+        '</b></p>' +
+        '<p>Código de convite dos membros: <b>' +
+        esc(nova.codigo_convite || '') + '</b></p>' +
+        '<p class="cinza">Guarde os dois. Agora é só entrar.</p>' +
+        '<button type="button" class="botao-verde" id="btn-ir-entrar">' +
+        'Ir para Entrar</button>'
+      );
+      document.getElementById('btn-ir-entrar').onclick = function () {
+        oferecerAvisoWhatsApp(json, function () {
+          irParaLoginAposCadastro(emailPastor,
+            'Igreja cadastrada! Agora é só entrar com seu e-mail e senha.');
+        });
+      };
+    }).catch(function (e) {
+      if (erroCadastroJaFeito(e))
+        irParaLoginAposCadastro(emailPastor,
+          'Seu cadastro já está feito. Agora é só entrar com seu ' +
+          'e-mail e senha.');
+      else erro(e);
+    });
   };
 }
 
@@ -864,9 +939,41 @@ function redesHtml() {
   ].filter(function (r) { return r[1]; });
   if (!redes.length) return '';
   return '<div class="redes">' + redes.map(function (r) {
-    return '<a href="' + esc(r[1]) + '" target="_blank" rel="noopener">' +
+    return '<a class="rede-' + r[0].toLowerCase() + '" href="' +
+      esc(r[1]) + '" target="_blank" rel="noopener">' +
       esc(r[0]) + '</a>';
   }).join('') + '</div>';
+}
+
+/* CPF/RG sao opcionais no cadastro, mas quem ainda nao preencheu fica
+   sendo lembrado ate completar: aviso fixo no painel e item permanente
+   no sininho (no iPhone nao ha notificacao sozinha da PWA). Some ao
+   preencher os dois em Meus dados. */
+function faltaCpf() {
+  var u = estado.usuario || {};
+  return String(u.cpf || '').replace(/[^0-9]/g, '').length !== 11;
+}
+function faltaRg() {
+  var u = estado.usuario || {};
+  return !String(u.rg || '').trim();
+}
+function cadastroIncompleto() { return faltaCpf() || faltaRg(); }
+function textoCadastroIncompleto() {
+  if (faltaCpf() && faltaRg())
+    return 'Complete seu cadastro: faltam seu CPF e seu RG.';
+  if (faltaCpf()) return 'Complete seu cadastro: falta seu CPF.';
+  return 'Complete seu cadastro: falta seu RG.';
+}
+function lembreteCadastroHtml() {
+  if (!cadastroIncompleto()) return '';
+  return '<div class="lembrete-cadastro" role="alert">' +
+    '<p><b>🔔 ' + esc(textoCadastroIncompleto()) + '</b></p>' +
+    '<button type="button" class="botao-verde" ' +
+    'id="btn-completar-cadastro">Completar cadastro</button></div>';
+}
+function ligarLembreteCadastro() {
+  var btn = document.getElementById('btn-completar-cadastro');
+  if (btn) btn.onclick = telaMeusDados;
 }
 function telaPainel() {
   var u = estado.usuario || {};
@@ -887,7 +994,13 @@ function telaPainel() {
     (rotuloDe(FUNCOES, u.funcao) ?
       '<p class="cargo-usuario">' + esc(rotuloDe(FUNCOES, u.funcao)) +
       '</p>' : '') +
-    '<p class="nome-usuario"><b>' + esc(u.nome || '') + '</b></p></div>' +
+    '<p class="nome-usuario"><b>' + esc(u.nome || '') + '</b></p>' +
+    /* Atribuicao de atividade embaixo do nome, so para quem tem
+       (pedido do Reginaldo). */
+    (u.atividade ? '<p class="atividade-usuario">' +
+      esc(rotuloDe(ATIVIDADES, u.atividade)) + '</p>' : '') +
+    '</div>' +
+    lembreteCadastroHtml() +
     '<div class="linha-botoes">' +
     '<button type="button" class="botao-verde" id="btn-dizimo">Dízimo</button>' +
     '<button type="button" id="btn-oferta">Oferta</button></div>' +
@@ -928,6 +1041,14 @@ function telaPainel() {
     if (el) el.onclick = fn;
   };
   ligar('btn-sininho', telaAvisos);
+  ligarLembreteCadastro();
+  if (cadastroIncompleto()) {
+    var contadorInicial = document.getElementById('contador-avisos');
+    if (contadorInicial) {
+      contadorInicial.textContent = '1';
+      contadorInicial.hidden = false;
+    }
+  }
   ligar('btn-dizimo', function () { telaDizimoOferta('dizimo'); });
   ligar('btn-oferta', function () { telaDizimoOferta('oferta'); });
   ligar('btn-convidar', telaConvidar);
@@ -989,11 +1110,12 @@ function atualizarPainel() {
     });
     var contador = document.getElementById('contador-avisos');
     if (contador) {
-      contador.textContent = novos.length;
-      contador.hidden = !novos.length;
+      var totalSininho = novos.length + (cadastroIncompleto() ? 1 : 0);
+      contador.textContent = totalSininho;
+      contador.hidden = !totalSininho;
     }
     if (novos.length && !ehGestor()) mostrarAvisoFlutuante(novos[0]);
-    else if (mudou && document.getElementById('btn-sininho')) telaPainel();
+    if (mudou && document.getElementById('btn-sininho')) telaPainel();
   }).catch(function () {
     // Servidor antigo sem painel_completo: caminho anterior.
     ultimoPreCarregamento = 0;
@@ -1142,8 +1264,8 @@ function telaMeusDados() {
     (ehAdmin() ?
       escolha('funcao', 'Função eclesiástica', FUNCOES, u.funcao) : '') +
     escolha('atividade', 'Atividade', ATIVIDADES, u.atividade) +
-    campo('cpf', 'CPF', 'tel', u.cpf, 'inputmode="numeric"') +
-    campo('rg', 'RG', 'text', u.rg) +
+    campo('cpf', 'CPF (opcional)', 'tel', u.cpf, 'inputmode="numeric"') +
+    campo('rg', 'RG (opcional)', 'text', u.rg) +
     camposBatismo('md', u) +
     (podeCertificado() ?
       '<button type="button" class="botao-claro" id="btn-certificado">' +
@@ -1170,11 +1292,16 @@ function telaMeusDados() {
     }).catch(erro);
   };
   document.getElementById('btn-salvar').onclick = function () {
+    var cpfNumeros = valor('cpf').replace(/[^0-9]/g, '');
+    if (cpfNumeros && cpfNumeros.length !== 11) {
+      aviso('Digite o CPF com 11 números ou deixe em branco.');
+      return;
+    }
     var dados = {
       nome: valor('nome'), telefone: valor('telefone'),
       email: valor('email'), nascimento: valor('nascimento'),
       atividade: valor('atividade'),
-      cpf: valor('cpf'), rg: valor('rg')
+      cpf: cpfNumeros, rg: valor('rg')
     };
     if (ehAdmin()) dados.funcao = valor('funcao');
     Object.assign(dados, lerEndereco('end'));
@@ -1277,10 +1404,13 @@ function telaAvisos() {
     var avisos = todos.filter(avisoVisivel);
     marcarAvisosVistos(todos.map(function (a) { return a.id; }));
     if (!avisos.length) {
-      lista.innerHTML = '<p class="cinza">Nenhum aviso ainda.</p>';
+      lista.innerHTML = lembreteCadastroHtml() +
+        (cadastroIncompleto() ? '' :
+          '<p class="cinza">Nenhum aviso ainda.</p>');
+      ligarLembreteCadastro();
       return;
     }
-    lista.innerHTML = avisos.map(function (a) {
+    lista.innerHTML = lembreteCadastroHtml() + avisos.map(function (a) {
       return '<div class="item-lista aviso-card">' +
         (a.titulo ? '<p><b>' + esc(a.titulo) + '</b></p>' : '') +
         (a.texto ? '<p>' + esc(a.texto) + '</p>' : '') +
@@ -1294,6 +1424,7 @@ function telaAvisos() {
         '<p class="cinza">Por ' + esc(a.autor || '') + ' • ' +
         dataBR(a.criado_em) + '</p></div>';
     }).join('');
+    ligarLembreteCadastro();
   });
 }
 function telaPostarAviso() {

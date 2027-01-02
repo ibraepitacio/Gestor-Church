@@ -168,12 +168,20 @@ button.item-lista { font-size: 16px; }
 .nome-usuario b { display: block; font-size: 19px; }
 .redes { display: flex; flex-wrap: wrap; gap: 10px; margin: 14px 0; }
 .redes a {
-  flex: 1 1 30%; text-align: center; background: #fff; color: var(--azul);
-  border: 1.5px solid var(--azul); border-radius: 12px; padding: 12px 6px;
+  flex: 1 1 30%; text-align: center; background: #fff; color: #fff;
+  border: 1.5px solid transparent; border-radius: 12px; padding: 12px 6px;
   font-weight: 700; font-size: 15px; text-decoration: none;
   transition: transform .12s ease;
 }
 .redes a:active { transform: scale(.95); }
+/* Cores respectivas de cada rede social, mesmo layout. */
+.redes a.rede-facebook { background: #1877F2; }
+.redes a.rede-instagram {
+  background: linear-gradient(45deg, #F58529, #DD2A7B, #8134AF);
+}
+.redes a.rede-youtube { background: #FF0000; }
+.redes a.rede-tiktok { background: #000; }
+.redes a.rede-whatsapp { background: #25D366; }
 /* Botoes lado a lado sempre simetricos: mesma largura e altura. */
 .canto-inferior { display: flex; gap: 12px; margin-top: 26px; }
 .canto-inferior button {
@@ -235,6 +243,10 @@ button.item-lista { font-size: 16px; }
 .identidade-usuario .nome-usuario {
   display: block; text-align: center; margin: 2px 0 0;
 }
+.atividade-usuario {
+  color: var(--cinza, #5B6B7B); font-size: 14px;
+  text-align: center; margin: 2px 0 0;
+}
 /* Notificacoes/avisos simetricos: cartoes iguais, mesmo respiro dos
    quatro lados, conteudo centralizado e imagem de ponta a ponta. */
 .aviso-card { padding: 16px; margin: 6px 0; text-align: center; }
@@ -243,3 +255,12 @@ button.item-lista { font-size: 16px; }
 .aviso-card .botao-link { margin: 6px 0; }
 .flutuante { text-align: center; }
 .flutuante .imagem-aviso { display: block; margin: 6px auto; }
+
+/* Lembrete permanente de cadastro incompleto (CPF/RG): fica no painel
+   e no sininho ate a pessoa preencher os dois em Meus dados. */
+.lembrete-cadastro {
+  background: #FFF4E0; border: 1px solid #E0A800; border-radius: 14px;
+  padding: 16px; margin: 6px 0 12px; text-align: center;
+}
+.lembrete-cadastro p { margin: 6px 0; text-align: center; }
+.lembrete-cadastro button { margin: 6px 0; }
