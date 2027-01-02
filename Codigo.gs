@@ -26,6 +26,20 @@
 // o aviso compartilhado NAO e apagado da planilha nem some para os
 // outros - fica registrado em AvisosOcultos so para aquele usuario.
 // Gestor/administrador e auxiliar mantem o sininho como antes.
+// Mensagens enviadas (v1.6.38): na tela Avisos e atividades o gestor
+// ve os avisos ja postados e pode apagar um deles (apagar_aviso, so
+// gestor/auxiliar, so aviso postado da igreja dele): o aviso e
+// apagado de verdade e some para todos os membros.
+// Cadastro duplicado (v1.6.39): CPF preenchido nao pode repetir na
+// mesma igreja (nem no cadastro novo nem completando depois em Meus
+// dados), mesmo com outro e-mail. O administrador pode excluir um
+// membro/duplicado pela tela Membros (excluir_membro, com confirmacao
+// no aplicativo); lancamentos financeiros sao preservados. A lista de
+// membros sai em ordem alfabetica e os aplicativos separam por letra.
+// Rapidez (v1.6.39): painel_completo tambem pre-carrega os membros
+// das celulas que a pessoa gerencia; nos aplicativos, cache fresco
+// (30 s) abre sem repetir a chamada e tela sem cache mostra
+// "Carregando..." em vez de ficar em branco.
 
 var ABAS = {
   Igrejas: ['id','nome','telefone','email','endereco','cnpj','chave_pix','logo_url',
@@ -166,6 +180,25 @@ function erroJaCadastrado_() {
 // Aviso de cadastro novo e acessorio: se ele falhar DEPOIS de o usuario
 // ja ter sido gravado, o cadastro NAO pode virar erro na tela - era isso
 // que fazia a pessoa tentar de novo e ouvir que o e-mail ja existia.
+function cpfDigitos_(valor) {
+  return String(valor || '').replace(/[^0-9]/g, '');
+}
+function usuarioComCpfNaIgreja_(cpf, igrejaId, excetoId) {
+  var alvo = cpfDigitos_(cpf);
+  if (!alvo) return null;
+  var usuarios = linhas_('Usuarios');
+  for (var i = 0; i < usuarios.length; i++) {
+    var u = usuarios[i];
+    if (String(u.igreja_id) !== String(igrejaId)) continue;
+    if (excetoId && String(u.id) === String(excetoId)) continue;
+    if (cpfDigitos_(u.cpf) === alvo) return u;
+  }
+  return null;
+}
+function erroCpfDuplicado_() {
+  return erro_('Este CPF ja esta em um cadastro desta igreja. ' +
+               'Entre com o e-mail usado antes ou fale com a igreja.');
+}
 function avisarCadastroNovoSeguro_(igreja, novoUsuario, tipoCadastro) {
   try { return avisarCadastroNovo_(igreja, novoUsuario, tipoCadastro); }
   catch (e) { return null; }
@@ -641,6 +674,10 @@ function cadastrarMembro_(d) {
   if (!normalizarBatismo_(d, null))
     return erro_('Confira a data de batismo.');
   if (achar_('Usuarios', 'email', String(d.email).trim())) return erroJaCadastrado_();
+  // Mesmo CPF com outro e-mail era o cadastro duplicado da foto:
+  // com CPF preenchido, nao entra segundo cadastro na mesma igreja.
+  if (cpfMembro && usuarioComCpfNaIgreja_(cpfMembro, ig.id, null))
+    return erroCpfDuplicado_();
   d.funcao = 'membro'; // funcao eclesiastica so o administrador define depois
   var u = criarUsuario_(ig.id, d, 'membro');
   var avisoWhatsMembro = avisarCadastroNovoSeguro_(ig, u, 'membro');
@@ -753,6 +790,8 @@ function salvarDocumentos_(u, d) {
   var rg = String(d.rg || '').trim();
   if (cpf.length !== 11) return erro_('Digite o CPF com 11 numeros.');
   if (!rg) return erro_('Digite o RG.');
+  if (usuarioComCpfNaIgreja_(cpf, u.igreja_id, u.id))
+    return erroCpfDuplicado_();
   atualizar_('Usuarios', u._linha, { cpf: cpf, rg: rg });
   var atualizado = achar_('Usuarios', 'id', u.id);
   return { ok: true, mensagem: 'CPF e RG salvos.',
@@ -778,6 +817,8 @@ function salvarMeusDados_(u, d) {
   }
   var cpf = String(d.cpf || '').replace(/[^0-9]/g, '');
   if (cpf && cpf.length !== 11) return erro_('Digite o CPF com 11 numeros.');
+  if (cpf && usuarioComCpfNaIgreja_(cpf, u.igreja_id, u.id))
+    return erroCpfDuplicado_();
   var atividades = ['louvor','midia','recepcao','criancas','intercessao',
                     'jovens','limpeza','cozinha','seguranca','secretaria','tesouraria'];
   var campos = { nome: nome, telefone: telefone, email: email || u.email,
@@ -1543,6 +1584,8 @@ function membros_(u, ids) {
     return erro_('Lista de membros e do administrador.');
   var membros = linhas_('Usuarios').filter(function (m) {
     return ids.indexOf(m.igreja_id) >= 0;
+  }).sort(function (a, b) {
+    return String(a.nome || '').localeCompare(String(b.nome || ''), 'pt-BR');
   });
   if (u.papel === 'administrador')
     return { ok: true, membros: membros.map(function (m) {
@@ -1551,6 +1594,67 @@ function membros_(u, ids) {
   return { ok: true, membros: membros.map(function (m) {
     return { id: m.id, nome: m.nome, funcao: m.funcao };
   }) };
+}
+// Apaga as linhas de uma aba onde campo == valor (sem diferenciar
+// maiusculas), de baixo para cima para nao deslocar as linhas.
+function apagarLinhasOnde_(nome, campo, valor) {
+  var alvo = String(valor || '').toLowerCase();
+  var linhas = linhas_(nome).filter(function (r) {
+    return String(r[campo] || '').toLowerCase() === alvo;
+  }).map(function (r) { return r._linha; }).sort(function (a, b) {
+    return b - a;
+  });
+  var aba = aba_(nome);
+  linhas.forEach(function (linha) { aba.deleteRow(linha); });
+  if (linhas.length) delete CACHE_LINHAS_[nome];
+  return linhas.length;
+}
+// Gestor/administrador exclui um membro (ex.: o cadastro duplicado)
+// pela tela Membros, depois da confirmacao no aplicativo. Trava:
+// so administrador, so membro de igreja alcancavel, nunca ele mesmo
+// nem o ultimo administrador da igreja. Sai o login e os vinculos
+// pessoais (sessoes, carteirinha, celulas, avisos pessoais); os
+// lancamentos financeiros ficam, com o nome, para o historico da
+// igreja nao quebrar.
+function excluirMembro_(u, ids, d) {
+  if (!u || u.papel !== 'administrador')
+    return erro_('So o administrador exclui membro.');
+  var alvo = achar_('Usuarios', 'id', String((d && d.membro_id) || ''));
+  if (!alvo || ids.indexOf(alvo.igreja_id) < 0)
+    return erro_('Membro nao encontrado.');
+  if (String(alvo.id) === String(u.id))
+    return erro_('Voce nao pode excluir o seu proprio cadastro.');
+  if (alvo.papel === 'administrador') {
+    var administradores = linhas_('Usuarios').filter(function (m) {
+      return m.igreja_id === alvo.igreja_id && m.papel === 'administrador';
+    }).length;
+    if (administradores <= 1)
+      return erro_('Nao e possivel excluir o ultimo administrador da igreja.');
+  }
+  apagarLinhasOnde_('Sessoes', 'usuario_id', alvo.id);
+  apagarLinhasOnde_('Carteirinhas', 'usuario_id', alvo.id);
+  apagarLinhasOnde_('MembrosCelula', 'usuario_id', alvo.id);
+  apagarLinhasOnde_('AvisosOcultos', 'usuario_id', alvo.id);
+  apagarLinhasOnde_('Solicitacoes', 'usuario_id', alvo.id);
+  apagarLinhasOnde_('Avisos', 'destino', 'usuario:' + alvo.id);
+  if (alvo.email) apagarLinhasOnde_('Codigos', 'destino', alvo.email);
+  // Se era lider/vice de alguma celula, a celula fica sem o vinculo
+  // em vez de apontar para um cadastro que nao existe mais.
+  linhas_('Celulas').forEach(function (c) {
+    var campos = {};
+    if (String(c.lider_id || '') === String(alvo.id)) {
+      campos.lider_id = ''; campos.lider = '';
+    }
+    if (String(c.vice_lider_id || '') === String(alvo.id)) {
+      campos.vice_lider_id = ''; campos.vice_lider = '';
+    }
+    if (Object.keys(campos).length) atualizar_('Celulas', c._linha, campos);
+  });
+  aba_('Usuarios').deleteRow(alvo._linha);
+  delete CACHE_LINHAS_['Usuarios'];
+  invalidarCache_();
+  return { ok: true, mensagem: 'Membro excluido.',
+           membros: membros_(u, ids).membros };
 }
 function aniversariantes_(u, ids, d) {
   var mes = Number((d && d.mes) || (new Date().getMonth() + 1));
@@ -1630,6 +1734,34 @@ function apagarAvisosLidos_(u, ids, d) {
   });
   return { ok: true, apagados: apagados, avisos: avisos_(u, ids).avisos };
 }
+// Gestor apaga uma mensagem enviada (v1.6.38): so gestor/auxiliar, so
+// aviso postado (destino vazio) de igreja alcancavel por ele. Aviso de
+// novo cadastro (administradores) e boas-vindas pessoal (usuario:<id>)
+// nao sao apagados por aqui. Apaga a linha do aviso e os registros de
+// AvisosOcultos dele, e devolve a lista atualizada.
+function apagarAviso_(u, ids, d) {
+  if (!ehGestor_(u))
+    return erro_('So gestores/auxiliares apagam avisos enviados.');
+  var avisoId = String((d && d.aviso_id) || '').trim();
+  if (!avisoId) return erro_('Aviso nao encontrado.');
+  var aviso = achar_('Avisos', 'id', avisoId);
+  if (!aviso || ids.indexOf(aviso.igreja_id) < 0)
+    return erro_('Aviso nao encontrado.');
+  if (String(aviso.destino || '').trim())
+    return erro_('So da para apagar aviso postado em Avisos e atividades.');
+  aba_('Avisos').deleteRow(aviso._linha);
+  delete CACHE_LINHAS_['Avisos'];
+  var ocultos = linhas_('AvisosOcultos').filter(function (o) {
+    return String(o.aviso_id) === avisoId;
+  }).map(function (o) { return o._linha; }).sort(function (a, b) {
+    return b - a;
+  });
+  var abaOcultos = aba_('AvisosOcultos');
+  ocultos.forEach(function (linha) { abaOcultos.deleteRow(linha); });
+  delete CACHE_LINHAS_['AvisosOcultos'];
+  invalidarCache_();
+  return { ok: true, apagados: 1, avisos: avisos_(u, ids).avisos };
+}
 function celulas_(u, ids) {
   return { ok: true, celulas: deduplicarCelulas_(
     linhas_('Celulas').filter(function (c) {
@@ -1662,10 +1794,17 @@ function painelCompleto_(u, d) {
   // da aba MensagensCelula (sem garantirPdf: isso fica para a leitura
   // direta, para nao chamar o Drive no pre-carregamento).
   var mensagens = {};
+  var membrosPorCelula = {};
   celulas.celulas.forEach(function (c) {
     if (ehGestor_(u) || c.pode_ver_mensagem)
       mensagens[c.id] = { ok: true, celula: c,
                           mensagens: mensagensDaCelula_(c.id) };
+    // So o lider principal gerencia membros da celula dele: so para
+    // ele a lista vai pre-carregada (telefone de visitante incluso).
+    if (c.pode_gerenciar_membros) {
+      var crua = achar_('Celulas', 'id', c.id);
+      if (crua) membrosPorCelula[c.id] = payloadMembrosCelula_(crua);
+    }
   });
   var resultado = { ok: true,
     perfil: perfil_(u),
@@ -1679,7 +1818,8 @@ function painelCompleto_(u, d) {
     igrejas: igrejas_(u),
     fluxo: ehFinanceiro_(u) ? fluxoCaixa_(u, { mes: mes, ano: ano }) : null,
     relatorio: ehFinanceiro_(u) ? relatorioMes_(u, { mes: mes, ano: ano }) : null,
-    mensagens_por_celula: mensagens };
+    mensagens_por_celula: mensagens,
+    membros_por_celula: membrosPorCelula };
   if (cache) {
     var texto = JSON.stringify(resultado);
     // CacheService aceita ate ~100 KB por chave; painel com foto/logo/
@@ -1722,6 +1862,7 @@ function doPost(e) {
     if (acao === 'meu_perfil') return json_(perfil_(u));
     if (acao === 'listar_igrejas') return json_(igrejas_(u));
     if (acao === 'listar_membros') return json_(membros_(u, ids));
+    if (acao === 'excluir_membro') return json_(excluirMembro_(u, ids, d));
     if (acao === 'atualizar_igreja') {
       if (u.papel !== 'administrador') return json_(erro_('So o administrador altera a igreja.'));
       var minha = achar_('Igrejas', 'id', u.igreja_id);
@@ -1804,6 +1945,7 @@ function doPost(e) {
     }
     if (acao === 'apagar_avisos_lidos')
       return json_(apagarAvisosLidos_(u, ids, d));
+    if (acao === 'apagar_aviso') return json_(apagarAviso_(u, ids, d));
     if (acao === 'listar_celulas') return json_(celulas_(u, ids));
     if (acao === 'cadastrar_celula') return json_(cadastrarCelula_(u, d));
     if (acao === 'atualizar_celula') return json_(atualizarCelula_(u, d));
