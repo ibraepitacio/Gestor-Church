@@ -21,7 +21,11 @@
 // MailApp. Boas-vindas (v1.6.33): quem acabou de se cadastrar recebe aviso
 // pessoal no app/sininho (destino 'usuario:<id>', so ela ve) e e-mail de
 // boas-vindas; o WhatsApp continua sendo link pronto para o gestor tocar
-// e enviar, nunca envio automatico do servidor.
+// e enviar, nunca envio automatico do servidor. Notificacoes lidas
+// (v1.6.34): o membro pode apagar uma ou todas as lidas do sininho dele;
+// o aviso compartilhado NAO e apagado da planilha nem some para os
+// outros - fica registrado em AvisosOcultos so para aquele usuario.
+// Gestor/administrador e auxiliar mantem o sininho como antes.
 
 var ABAS = {
   Igrejas: ['id','nome','telefone','email','endereco','cnpj','chave_pix','logo_url',
@@ -40,6 +44,7 @@ var ABAS = {
                 'membro_id','membro_nome','justificativa','lancado_por','criado_em'],
   Avisos: ['id','igreja_id','titulo','texto','autor','criado_em','imagem','autor_id',
            'destino','link_whatsapp'],
+  AvisosOcultos: ['id','usuario_id','aviso_id','igreja_id','criado_em'],
   Celulas: ['id','igreja_id','nome','lider','hospedeiro','endereco','dia','horario','status','arquivos','criado_em',
             'endereco_rua','endereco_numero','endereco_complemento',
             'vice_lider','lider_id','vice_lider_id',
@@ -86,12 +91,12 @@ function planilha_() {
   var ss = id ? SpreadsheetApp.openById(id) : SpreadsheetApp.create('Gestor Church - Banco de dados');
   if (!id) props.setProperty('PLANILHA_ID', ss.getId());
   SS_CACHE_ = ss;
-  // Conferir os cabecalhos das 12 abas a cada chamada era um dos gargalos:
+  // Conferir os cabecalhos das abas a cada chamada era um dos gargalos:
   // confere uma vez e lembra por 6 horas no CacheService. A chave muda a
-  // cada aba/coluna nova (v1.6.10: visitante/telefone em MembrosCelula), senao a aba nova nao
+  // cada aba/coluna nova (v1.6.34: aba AvisosOcultos), senao a aba nova nao
   // seria criada enquanto o cache antigo estivesse valendo.
   var cacheCab = cacheScript_();
-  if (id && cacheCab && cacheCab.get('gc_cabecalhos_v1610')) ABAS_PRONTAS_ = true;
+  if (id && cacheCab && cacheCab.get('gc_cabecalhos_v1634')) ABAS_PRONTAS_ = true;
   if (!ABAS_PRONTAS_) {
     ABAS_PRONTAS_ = true;
     Object.keys(ABAS).forEach(function (nome) {
@@ -106,7 +111,7 @@ function planilha_() {
     });
     var padrao = ss.getSheetByName('Página1') || ss.getSheetByName('Sheet1');
     if (padrao && ss.getSheets().length > 1) ss.deleteSheet(padrao);
-    if (cacheCab) cacheCab.put('gc_cabecalhos_v1610', '1', 21600);
+    if (cacheCab) cacheCab.put('gc_cabecalhos_v1634', '1', 21600);
   }
   return ss;
 }
@@ -1558,17 +1563,32 @@ function aniversariantes_(u, ids, d) {
   }).sort(function (a, b) { return a.dia - b.dia; });
   return { ok: true, aniversariantes: aniv };
 }
+function avisoVisivelPara_(u, ids, a) {
+  if (!a || ids.indexOf(a.igreja_id) < 0) return false;
+  // Aviso de cadastro novo e so para administradores: membro comum
+  // nao ve no sininho nem na janela flutuante.
+  if (a.destino === 'administradores' &&
+      (!u || u.papel !== 'administrador')) return false;
+  // Boas-vindas pessoal: so a pessoa do cadastro ve o aviso dela.
+  if (String(a.destino || '').indexOf('usuario:') === 0 &&
+      (!u || a.destino !== 'usuario:' + u.id)) return false;
+  return true;
+}
+function avisosOcultosDoUsuario_(u) {
+  var ocultos = {};
+  if (!u) return ocultos;
+  linhas_('AvisosOcultos').forEach(function (o) {
+    if (String(o.usuario_id) === String(u.id)) ocultos[String(o.aviso_id)] = true;
+  });
+  return ocultos;
+}
 function avisos_(u, ids) {
+  var ocultos = avisosOcultosDoUsuario_(u);
   var avisos = linhas_('Avisos').filter(function (a) {
-      if (ids.indexOf(a.igreja_id) < 0) return false;
-      // Aviso de cadastro novo e so para administradores: membro comum
-      // nao ve no sininho nem na janela flutuante.
-      if (a.destino === 'administradores' &&
-          (!u || u.papel !== 'administrador')) return false;
-      // Boas-vindas pessoal: so a pessoa do cadastro ve o aviso dela.
-      if (String(a.destino || '').indexOf('usuario:') === 0 &&
-          (!u || a.destino !== 'usuario:' + u.id)) return false;
-      return true;
+      // Notificacao lida apagada pelo membro (v1.6.34): some so do
+      // sininho dele; para os outros o aviso continua igual.
+      if (ocultos[String(a.id)]) return false;
+      return avisoVisivelPara_(u, ids, a);
     })
     .sort(function (a, b) { return String(a.criado_em) < String(b.criado_em) ? 1 : -1; })
     .slice(0, 50)
@@ -1581,6 +1601,34 @@ function avisos_(u, ids) {
                link_whatsapp: a.link_whatsapp || '' };
     });
   return { ok: true, avisos: avisos };
+}
+// Membro apaga notificacoes ja lidas do proprio sininho (v1.6.34):
+// uma ou varias de uma vez. Nao apaga o aviso da aba Avisos nem mexe
+// no sininho de ninguem: grava em AvisosOcultos so para este usuario.
+// So aceita aviso que este usuario realmente pode ver (igreja dele,
+// destino dele); id de aviso de administrador ou de outra pessoa e
+// ignorado. Gestor/administrador e auxiliar mantem como antes.
+function apagarAvisosLidos_(u, ids, d) {
+  if (!u || u.papel !== 'membro')
+    return erro_('Apagar notificacoes lidas e do membro, no sininho dele.');
+  var pedidos = (d && d.aviso_ids) || [];
+  if (!Array.isArray(pedidos)) pedidos = [pedidos];
+  var querApagar = {};
+  pedidos.slice(0, 50).forEach(function (id) {
+    id = String(id || '').trim();
+    if (id) querApagar[id] = true;
+  });
+  var ocultos = avisosOcultosDoUsuario_(u);
+  var apagados = 0;
+  linhas_('Avisos').forEach(function (a) {
+    if (!querApagar[String(a.id)] || ocultos[String(a.id)]) return;
+    if (!avisoVisivelPara_(u, ids, a)) return;
+    inserir_('AvisosOcultos', { id: uid_(), usuario_id: u.id,
+      aviso_id: a.id, igreja_id: a.igreja_id, criado_em: agoraISO_() });
+    ocultos[String(a.id)] = true;
+    apagados++;
+  });
+  return { ok: true, apagados: apagados, avisos: avisos_(u, ids).avisos };
 }
 function celulas_(u, ids) {
   return { ok: true, celulas: deduplicarCelulas_(
@@ -1754,6 +1802,8 @@ function doPost(e) {
       inserir_('Avisos', novoAviso);
       return json_({ ok: true, aviso: novoAviso });
     }
+    if (acao === 'apagar_avisos_lidos')
+      return json_(apagarAvisosLidos_(u, ids, d));
     if (acao === 'listar_celulas') return json_(celulas_(u, ids));
     if (acao === 'cadastrar_celula') return json_(cadastrarCelula_(u, d));
     if (acao === 'atualizar_celula') return json_(atualizarCelula_(u, d));
