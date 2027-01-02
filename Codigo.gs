@@ -549,14 +549,10 @@ function cadastrarMembro_(d) {
   var ig = achar_('Igrejas', 'codigo_convite', String(d.codigo_convite || '').trim());
   if (!ig) return erro_('Codigo de convite nao confere.');
   if (!d.nome || !d.email || !d.senha) return erro_('Preencha nome, e-mail e senha.');
-  // CPF e RG tambem no cadastro do membro (app novo exige os dois). Se
-  // vierem, tem que vir certos; cadastro antigo sem eles completa depois
-  // em Meus dados (salvar_documentos), sem travar quem usa versao antiga.
-  var cpfMembro = String(d.cpf || '').replace(/[^0-9]/g, '');
+    // CPF e RG opcionais (v1.6.27).
+    var cpfMembro = String(d.cpf || '').replace(/[^0-9]/g, '');
   if (cpfMembro && cpfMembro.length !== 11)
     return erro_('Digite o CPF com 11 numeros.');
-  if (d.rg !== undefined && d.rg !== null && String(d.rg).trim() === '' && cpfMembro)
-    return erro_('Digite o RG.');
   if (!normalizarBatismo_(d, null))
     return erro_('Confira a data de batismo.');
   if (achar_('Usuarios', 'email', d.email)) return erro_('Ja existe cadastro com este e-mail. Use Entrar.');
